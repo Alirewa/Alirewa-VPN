@@ -1550,6 +1550,12 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 30
 
+    def handle(self):
+        try:
+            super().handle()
+        except ConnectionError:  # the other side left, for example during a tunnel change
+            pass
+
     def log_message(self, *a):
         pass
 
@@ -1569,10 +1575,7 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in extra:
             self.send_header(k, v)
         self.end_headers()
-        try:
-            self.wfile.write(body)
-        except ConnectionError:  # the other side left, for example during a tunnel change
-            self.close_connection = True
+        self.wfile.write(body)
 
     def json(self, code, data, extra=()):
         self.reply(code, json.dumps(data, ensure_ascii=False), "application/json", extra)
