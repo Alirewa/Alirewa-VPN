@@ -1467,7 +1467,7 @@ def clash(p):
 WORDS = {
     "fa": {"dir": "rtl", "title": "اتصال", "lead": "این صفحه فقط مال خودته. لینکش رو برای کسی نفرست.",
            "other": "English", "otherlang": "en", "device": "دستگاه", "android": "اندروید", "ios": "آیفون",
-           "windows": "ویندوز", "mac": "مک", "volume": "حجم مانده", "time": "زمان مانده", "of": "{} از {}",
+           "windows": "ویندوز", "mac": "مک", "volume": "حجم باقی‌مونده", "time": "زمان باقی‌مونده", "of": "از {}", "used": "مصرف: {}",
            "nolimit": "نامحدود", "days": "{} روز", "over": "اعتبارت تموم شده. برای تمدید به مدیر پیام بده.",
            "apps": "چطوری وصل بشم؟", "appsnote": "یکی از این برنامه‌ها رو نصب کن و بعد «افزودن به برنامه» رو بزن. همهٔ سرورها خودشون اضافه می‌شن.",
            "appscopy": "یکی از این برنامه‌ها رو نصب کن، «کپی همه» رو بزن و توی برنامه از کلیپ‌بورد واردش کن.",
@@ -1478,7 +1478,7 @@ WORDS = {
            "yes": "الان به وی‌پی‌ان وصلی", "no": "الان به وی‌پی‌ان وصل نیستی"},
     "en": {"dir": "ltr", "title": "Connect", "lead": "This page is only for you. Do not share its link.",
            "other": "فارسی", "otherlang": "fa", "device": "Device", "android": "Android", "ios": "iPhone",
-           "windows": "Windows", "mac": "Mac", "volume": "Data left", "time": "Time left", "of": "{} of {}",
+           "windows": "Windows", "mac": "Mac", "volume": "Data left", "time": "Time left", "of": "of {}", "used": "Used: {}",
            "nolimit": "Unlimited", "days": "{} days", "over": "Your plan has ended. Ask the admin to renew it.",
            "apps": "How do I connect?", "appsnote": "Install one app, then press Import. Every server is added and stays up to date.",
            "appscopy": "Install one app, copy everything, then choose import from clipboard in the app.",
@@ -1498,31 +1498,33 @@ def person_page(p, lang):
         text = amount(b).translate(fa)
         return text.replace("GB", "گیگابایت").replace("MB", "مگابایت") if lang == "fa" else text
 
-    def meter(label, text, left, full):
-        bar = f'<progress value="{left}" max="{full}" aria-label="{label}"></progress>' if full else ""
-        return f'<div class="stack"><span class="small">{label}</span><strong class="big">{text}</strong>{bar}</div>'
+    def tile(icon, label, text, more="", left=0, full=0):
+        bar = (f'<progress class="{"low" if left <= full / 10 else ""}" value="{left}" max="{full}" aria-label="{label}"></progress>'
+               if full else "")
+        return (f'<div class="card usage"><span class="small" data-icon="{icon}">{label}</span><strong class="big">{text}</strong>'
+                f'<span class="small">{more}</span>{bar}</div>')
     with open(WEB + "/person.html", encoding="utf-8") as f:
         page = f.read()
     left = max(0, p["quota"] - used(p))
-    usage = meter(w["volume"], w["of"].format(size(left), size(p["quota"])) if p["quota"] else w["nolimit"], left, p["quota"])
+    usage = tile("data", w["volume"], size(left), w["of"].format(size(p["quota"])), left, p["quota"]) if p["quota"] else \
+        tile("data", w["volume"], w["nolimit"], w["used"].format(size(used(p))))
     days = days_left(p)
-    usage += meter(w["time"], w["nolimit"] if days is None else w["days"].format(str(days).translate(fa)), days or 0,
-                   max(30, days) if days is not None else 0)
+    usage += tile("clock", w["time"], w["nolimit"] if days is None else w["days"].format(str(days).translate(fa)))
     over = "" if allowed(p) else f'<p class="callout callout--warn">{w["over"]}</p>'
     found = all_links(p)
     url = sub or "\n".join(t for _, items in found for k, t in items if k != "wireguard")
-    copy = (f'<button class="btn{{}}" type="button" data-copy="{html.escape(url)}">{w["subcopy"] if sub else w["copyall"]}</button>')
+    copy = (f'<button class="btn{{}}" type="button" data-icon="copy" data-copy="{html.escape(url)}">{w["subcopy"] if sub else w["copyall"]}</button>')
     guides = ""
     for device, apps in APPS.items():
         rows = []
         for name, get, deep in apps:
             deep = sub and deep.format(enc=quote(sub, safe=""), url=sub, name="AlirewaPanel")
-            add = f'<a class="btn btn--primary" href="{html.escape(deep)}">{w["import"]}</a>' if deep else copy.format(" btn--primary")
+            add = f'<a class="btn btn--primary" href="{html.escape(deep)}" data-icon="plus">{w["import"]}</a>' if deep else copy.format(" btn--primary")
             rows.append(f'<li class="config"><strong><bdi>{name}</bdi></strong><div class="actions">'
-                        f'<a class="btn" href="{html.escape(get)}" target="_blank" rel="noreferrer">{w["install"]}</a>{add}</div></li>')
+                        f'<a class="btn" href="{html.escape(get)}" target="_blank" rel="noreferrer" data-icon="download">{w["install"]}</a>{add}</div></li>')
         guides += f'<ul class="configs" data-for="{device}" hidden>{"".join(rows)}</ul>'
     subscribe = (f'<div class="config"><span>{w["any"]}</span><div class="actions">{copy.format("")}'
-                 f'<button class="btn btn--quiet" type="button" data-qr="{p["token"]}/sub/sub.svg" aria-expanded="false">{w["qr"]}</button>'
+                 f'<button class="btn btn--quiet" type="button" data-icon="qr" data-qr="{p["token"]}/sub/sub.svg" aria-expanded="false">{w["qr"]}</button>'
                  f'</div><img class="qr" alt="{w["qr"]}" hidden></div>') if sub else ""
     groups = []
     for where, items in found:
@@ -1530,10 +1532,10 @@ def person_page(p, lang):
         for key, text in items:
             at = f"{p['token']}/{where}"
             rows.append(
-                f'<li class="config"><bdi>{NAMES[key]}</bdi><div class="actions">' +
-                (f'<a class="btn" href="{at}/alirewa.conf" download>{w["file"]}</a>' if key == "wireguard" else
-                 f'<button class="btn" type="button" data-copy="{html.escape(text)}">{w["copy"]}</button>') +
-                f'<button class="btn btn--quiet" type="button" data-qr="{at}/{key}.svg" '
+                f'<li class="config"><span class="who" data-icon="{key}"><bdi>{NAMES[key]}</bdi></span><div class="actions">' +
+                (f'<a class="btn" href="{at}/alirewa.conf" data-icon="download" download>{w["file"]}</a>' if key == "wireguard" else
+                 f'<button class="btn" type="button" data-icon="copy" data-copy="{html.escape(text)}">{w["copy"]}</button>') +
+                f'<button class="btn btn--quiet" type="button" data-icon="qr" data-qr="{at}/{key}.svg" '
                 f'aria-expanded="false">{w["qr"]}</button></div>'
                 f'<img class="qr" alt="{w["qr"]}, {NAMES[key]}" hidden></li>')
         head = f'<h3>{w["iran" if where == "iran" else "direct"]}</h3>' if len(found) > 1 else ""
@@ -1628,7 +1630,7 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = None
 
     def asset(self, name):
-        if name not in ("index.html", "app.css", "app.js", "theme.js", "person.js", "vazirmatn.woff2"):
+        if name not in ("index.html", "app.css", "app.js", "icons.js", "theme.js", "person.js", "vazirmatn.woff2"):
             return self.reply(404, "404")
         with open(os.path.join(WEB, name), "rb") as f:
             data = f.read()

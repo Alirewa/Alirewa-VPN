@@ -52,6 +52,11 @@ P.state["people"] = []
 P.state["domain"], P.live["cert"] = "ir.example.com", True
 P.add_person("me", apply=False, quota=30 * 10 ** 9, expires=int(time.time()) + 30 * 86400 - 60)
 P.state["people"][0].update(down=int(4.2e9), seen=int(time.time()) - 20)
+day = lambda d: int(time.time()) + d * 86400 - 60
+P.add_person("سارا", apply=False, quota=50 * 10 ** 9, expires=day(2))
+P.state["people"][1].update(down=int(4.66e10), up=int(1.1e9), seen=int(time.time()) - 7200)
+P.add_person("Ali", apply=False)
+P.state["people"][2]["on"] = False
 their_entry["wg_n"] = {p["id"]: p["wg_n"] for p in P.state["people"]}
 P.state["remotes"] = {their_id: their_entry}
 P.peers[their_id] = {"view": theirs, "at": time.time() + 10 ** 6, "watch": False}

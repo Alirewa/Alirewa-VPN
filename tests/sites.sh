@@ -10,10 +10,9 @@ curl -fsS http://127.0.0.1:3002/ | grep -q site2
 ! docker compose exec -T site1 wget -q -T 3 -O- http://site2/ 2>/dev/null
 docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
 # the same thing the panel does for a site with an image
-cd ..
-sudo bash install.sh site-run 3005 nginx:1.28-alpine 80
+sudo bash ../install.sh site-run 3005 nginx:1.28-alpine 80
 for _ in $(seq 20); do curl -fsS http://127.0.0.1:3005/ &>/dev/null && break; sleep 1; done
 curl -fsS http://127.0.0.1:3005/ | grep -qi nginx
-sudo bash install.sh site-stop 3005
+sudo bash ../install.sh site-stop 3005
 ! curl -fsS -m 3 http://127.0.0.1:3005/ 2>/dev/null
 echo "SITES OK"

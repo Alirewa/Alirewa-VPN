@@ -17,14 +17,14 @@
   <p class="note">{{lead}}</p>
   <p id="me" class="callout" role="status" hidden></p>
   {{over}}
-  <section class="card pair pair--tight">{{usage}}</section>
+  <section class="pair pair--tight">{{usage}}</section>
   <section class="card">
     <div class="stack"><h2>{{apps}}</h2><p class="note">{{how}}</p></div>
     <div class="seg seg--four" role="group" aria-label="{{device}}">
-      <button type="button" data-device="android">{{android}}</button>
-      <button type="button" data-device="ios">{{ios}}</button>
-      <button type="button" data-device="windows">{{windows}}</button>
-      <button type="button" data-device="mac">{{mac}}</button>
+      <button type="button" data-device="android" data-icon="phone">{{android}}</button>
+      <button type="button" data-device="ios" data-icon="phone">{{ios}}</button>
+      <button type="button" data-device="windows" data-icon="computer">{{windows}}</button>
+      <button type="button" data-device="mac" data-icon="computer">{{mac}}</button>
     </div>
     {{guides}}
     {{subscribe}}
@@ -35,6 +35,7 @@
   </details>
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
+<script src="/assets/icons.js"></script>
 <script src="/assets/person.js"></script>
 </body>
 </html>
