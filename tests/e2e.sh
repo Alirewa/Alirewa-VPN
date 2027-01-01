@@ -393,14 +393,11 @@ opened() { api "$1" activity "{\"server\":\"$2\",\"id\":\"$BID\"}" | python3 -c 
 import json,sys
 d=json.load(sys.stdin); print(d)
 sys.exit(0 if any(x[1] == 'www.gstatic.com' and x[3] == '$3' for x in d['last']) and any(x[0] == 'www.gstatic.com' for x in d['sites']) else 1)"; }
-page_says() { curl -kfsS "$(api iran state | python3 -c "import json,sys; d=json.load(sys.stdin); print(next(s['pages'] for s in d['servers'] if s['id'] == 'iran')+next(p['token'] for p in d['people'] if p['id'] == '$BID'))")?lang=en" | grep -q 'The admin can see which sites'; }
 check "nothing is recorded by default" in_m iran bash -c 'test ! -s /run/alirewa-users/access.log && test ! -e /var/lib/alirewa-activity.json'
-check "the user page says nothing then" not page_says
 check "record one user" api iran people/log "{\"id\":\"$BID\"}"
 check "phones still connect" slow rings 2
 check "the iran server lists what was opened" slow opened iran iran 10.9.12.1
 check "and the foreign server too, seen from iran" slow opened iran main 10.9.13.1
-check "the user page says so" page_says
 check "a backup does not carry it" in_m iran bash -c 'curl -kfsS -b /root/jar "$(Alirewa link)api/backup" | tar tz | grep -q panel.json && ! curl -kfsS -b /root/jar "$(Alirewa link)api/backup" | tar tz | grep -q activity'
 check "clear it" api iran activity/clear "{\"id\":\"$BID\"}"
 check "stop recording" api iran people/log "{\"id\":\"$BID\"}"

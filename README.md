@@ -53,7 +53,7 @@ phone  →  Iran server  →  tunnel with up to 8 paths  →  server abroad  →
 - A ready message for every user, in Persian or English: both links, name, data, days and your support contact. Copy it from **Links** and send it.
 - A traffic counter for each server, for the last 30 days. For the Iran server it also shows how much of the free monthly traffic is left and warns you before it runs out.
 - **[Telegram bot](#telegram-bot)** for your users and for you.
-- **Activity log, per user and off by default.** See which sites and addresses a user opens. It is kept for a week on your own servers, and the user's page says that it is on.
+- **Activity log, per user and off by default.** See which sites and addresses a user opens. It is kept for a week on your own servers. The user's page does not show it, so tell your users when you turn it on.
 - Servers show up with their country and flag, detected from their IP.
 - Adding or changing a user disconnects nobody else.
 - English and Persian, dark and light, on phone and desktop.

@@ -54,7 +54,7 @@ DOMAIN_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a
 USER_RE = re.compile(r"[A-Za-z0-9_.-]{3,32}")
 
 # Limits of one person. 0 = none. wait: days that start with the first connection.
-# log: 1 = the sites this person opens are written down, and their own page says so.
+# log: 1 = the sites this person opens are written down for a week.
 # period: the usage starts from zero again every so many days, counted from cycle.
 PLAN = {"quota": 0, "expires": 0, "start": 0, "devices": 2, "wait": 0, "period": 0, "cycle": 0, "log": 0}
 
@@ -2441,7 +2441,7 @@ def clash(p):
 
 
 WORDS = {
-    "fa": {"dir": "rtl", "title": "اتصال", "lead": "این صفحه فقط مال خودته. لینکش رو برای کسی نفرست.",
+    "fa": {"dir": "rtl", "title": "اتصال", "lead": "این لینک مخصوص شماست؛ لطفاً از به‌اشتراک‌گذاری آن با دیگران خودداری کنید.",
            "other": "English", "otherlang": "en", "device": "دستگاه", "android": "اندروید", "ios": "آیفون",
            "windows": "ویندوز", "mac": "مک", "volume": "حجم باقی‌مونده", "time": "زمان باقی‌مونده", "of": "از {}", "used": "مصرف: {}",
            "nolimit": "نامحدود", "days": "{} روز", "over": "اعتبارت تموم شده. برای تمدید به مدیر پیام بده.",
@@ -2451,9 +2451,8 @@ WORDS = {
            "install": "دانلود", "version": "نسخهٔ {}", "places": "هم‌زمان روی {} دستگاه کار می‌کنه.", "import": "افزودن", "copyall": "کپی همه", "ways": "کانفیگ‌ها، تک‌تک", "waysnote": "اگه یکی وصل نشد، یکی دیگه رو امتحان کن.", "way": "مسیر",
            "iran": "از طریق ایران", "direct": "مستقیم به {}",
            "file": "دانلود فایل", "copy": "کپی", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن رو کپی کن",
-           "log": "مدیر، سایت‌ها و آدرس‌هایی که با این وی‌پی‌ان باز می‌کنی رو تا یک هفته می‌بینه.",
            "yes": "الان به وی‌پی‌ان وصلی", "no": "الان به وی‌پی‌ان وصل نیستی"},
-    "en": {"dir": "ltr", "title": "Connect", "lead": "This page is only for you. Do not share its link.",
+    "en": {"dir": "ltr", "title": "Connect", "lead": "This link is personal. Please do not share it with others.",
            "other": "فارسی", "otherlang": "fa", "device": "Device", "android": "Android", "ios": "iPhone",
            "windows": "Windows", "mac": "Mac", "volume": "Data left", "time": "Time left", "of": "of {}", "used": "Used: {}",
            "nolimit": "Unlimited", "days": "{} days", "over": "Your plan has ended. Ask the admin to renew it.",
@@ -2463,7 +2462,6 @@ WORDS = {
            "install": "Download", "version": "Version {}", "places": "Works on {} devices at the same time.", "import": "Import", "copyall": "Copy all", "ways": "Configs, one by one", "waysnote": "If one does not connect, try another.", "way": "Route",
            "iran": "Through Iran", "direct": "Direct to {}",
            "file": "Get file", "copy": "Copy", "qr": "QR code", "copied": "Copied", "copythis": "Copy this text",
-           "log": "The admin can see which sites and addresses you open through this VPN, for one week.",
            "yes": "This device is going through the VPN", "no": "This device is not connected to the VPN"},
 }
 
@@ -2499,7 +2497,6 @@ def person_page(p, lang):
         usage += f'<progress class="{"low" if left <= p["quota"] / 10 else ""}" value="{left}" max="{p["quota"]}" aria-label="{w["volume"]}"></progress>'
     if p["devices"]:
         usage += f'<p class="small">{w["places"].format(str(p["devices"]).translate(fa))}</p>'
-    log = f'<p class="small">{w["log"]}</p>' if p["log"] else ""
     over = "" if allowed(p) else f'<p class="callout callout--warn">{w["over"]}</p>'
     found, ends = all_links(p, True), dict(entries())
     everything = "\n".join(t for _, items in found for k, t in items if k != "wireguard")
@@ -2538,7 +2535,7 @@ def person_page(p, lang):
         groups += f'<ul class="lines"{f" data-from={chr(34)}{where}{chr(34)}" if len(found) > 1 else ""}>{"".join(rows)}</ul>'
     if len(found) > 1:
         groups = f'<div class="tabs" role="group" aria-label="{w["way"]}">{tabs}</div>{groups}'
-    values = {**w, "lang": lang, "guides": guides, "configs": groups, "subscribe": subscribe, "usage": usage, "over": over, "log": log,
+    values = {**w, "lang": lang, "guides": guides, "configs": groups, "subscribe": subscribe, "usage": usage, "over": over,
               "all": copy(everything, w["copyall"], "" if sub else " btn--primary") if everything else "",
               "how": w["appsnote"] if sub else w["appscopy"], "name": html.escape(p["name"])}
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], page)
