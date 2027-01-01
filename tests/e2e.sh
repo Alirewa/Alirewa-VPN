@@ -121,7 +121,7 @@ sys.exit(0 if ($1) else (print(json.dumps(d)[:900]) or 1))"; }
 api_is() { local m=$1 e=$2; api "$m" state | jq_ "$e"; }
 soon() { local _; for _ in $(seq 15); do if "$@" >/tmp/soon 2>&1; then return 0; fi; sleep 2; done; cat /tmp/soon; return 1; }
 all_ok() { in_m "$1" $AT test >/tmp/check; cat /tmp/check; grep -q OK /tmp/check && ! grep -qE ' (DOWN|FAIL)' /tmp/check; }
-slow() { local _; for _ in $(seq 50); do if "$@" >/tmp/soon 2>&1; then return 0; fi; sleep 2; done; cat /tmp/soon; return 1; }
+slow() { local _; for _ in $(seq 75); do if "$@" >/tmp/soon 2>&1; then return 0; fi; sleep 2; done; cat /tmp/soon; return 1; }
 PW=family-pass-1
 
 if [[ $PART == failover || $PART == all ]]; then

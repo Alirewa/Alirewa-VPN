@@ -909,13 +909,15 @@ def talk(server, wait):
     results = outbox.pop(name, [])
     reply = None
     try:
-        reply = ask(server, "sync", {**message(name), "wait": wait, "results": results}, wait + 12)
+        reply = ask(server, "sync", {**message(name), "wait": wait, "results": results}, wait + 12 if wait else 8)
     finally:
         if reply is None and results:
             outbox[name] = results + outbox.get(name, [])
     if reply is None:
         return False
     merge(reply, name)
+    if reply["entry"]["host"] != server["ip"]:
+        follow_servers()  # it moved: do not wait for the next round
     for job in reply["jobs"]:
         code, data = (dispatch(job["name"], job["body"]) if job["name"] in REMOTE else (404, {}))
         outbox.setdefault(name, []).append({"id": job["id"], "code": code, "data": data})
@@ -1252,22 +1254,30 @@ def follow_address():
     share()
 
 
+following = threading.Lock()
+
+
 def follow_servers():
     """Iran side: keep the tunnel pointed at foreign servers whose address changed."""
-    for s in tunnel_servers():
-        name, e = s["name"], state["remotes"].get(s["name"], {})
-        ip, ip6, seen = s["ip"], s.get("ip6", ""), peers.get(s["name"])
-        down = live["checked"] and all(p["ms"] is None for p in live["paths"] if p["server"] == name)
-        if seen and time.time() - seen["at"] < 75:
-            ip, ip6 = e.get("host", ip), e.get("ip6") or ip6
-        elif down and e.get("domain") and not e.get("cdn"):
-            # an address it already left is an old DNS answer
-            new = {a for a in lookup(e["domain"]) | public_dns(e["domain"], direct=True) if ":" not in a} - {ip, *s.get("was", [])}
-            ip = new.pop() if len(new) == 1 else ip
-        if (ip, ip6) != (s["ip"], s.get("ip6", "")):
-            sys.stderr.write(f"{name} moved from {s['ip']} to {ip}\n")
-            cli("server-ip", name, str(ipaddress.ip_address(ip)), str(ipaddress.IPv6Address(ip6)) if ip6 else "none")
-            probe()
+    with following:
+        for s in tunnel_servers():
+            follow_server(s)
+
+
+def follow_server(s):
+    name, e = s["name"], state["remotes"].get(s["name"], {})
+    ip, ip6, seen = s["ip"], s.get("ip6", ""), peers.get(s["name"])
+    down = live["checked"] and all(p["ms"] is None for p in live["paths"] if p["server"] == name)
+    if seen and time.time() - seen["at"] < 75:
+        ip, ip6 = e.get("host", ip), e.get("ip6") or ip6
+    elif down and e.get("domain") and not e.get("cdn"):
+        # an address it already left is an old DNS answer
+        new = {a for a in lookup(e["domain"]) | public_dns(e["domain"], direct=True) if ":" not in a} - {ip, *s.get("was", [])}
+        ip = new.pop() if len(new) == 1 else ip
+    if (ip, ip6) != (s["ip"], s.get("ip6", "")):
+        sys.stderr.write(f"{name} moved from {s['ip']} to {ip}\n")
+        cli("server-ip", name, str(ipaddress.ip_address(ip)), str(ipaddress.IPv6Address(ip6)) if ip6 else "none")
+        probe()
 
 
 def lookup(domain):
