@@ -50,6 +50,7 @@ phone  →  Iran server  →  tunnel with up to 8 paths  →  server abroad  →
 - A device limit for every user. The default is 2, and a third device is cut off until a place is free.
 - Data and day limits, days that start counting at the first connection, and data that renews every 30 days. All of it is set in one small window when you create a user.
 - Your own name on every config, from a template like `@Alirewa - {user}`.
+- A ready message for every user, in Persian or English: both links, name, data, days and your support contact. Copy it from **Links** and send it.
 - A traffic counter for each server, for the last 30 days. For the Iran server it also shows how much of the free monthly traffic is left and warns you before it runs out.
 - **[Telegram bot](#telegram-bot)** for your users and for you.
 - **Activity log, per user and off by default.** See which sites and addresses a user opens. It is kept for a week on your own servers, and the user's page says that it is on.

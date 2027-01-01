@@ -398,6 +398,7 @@ def card(lang, pid):
         return text, [
             [button(L(lang, "📦 حجم", "📦 Data"), f"set|gb|{pid}"), button(L(lang, "⏳ روز", "⏳ Days"), f"set|days|{pid}"), button(L(lang, "📱 دستگاه", "📱 Devices"), f"set|devices|{pid}")],
             [button(L(lang, "🔗 لینک اشتراک", "🔗 Subscription"), f"sub|{pid}", "primary"), button(L(lang, "🔳 کد QR", "🔳 QR code"), f"qr|{pid}")],
+            [button(L(lang, "✉️ پیام آماده برای کاربر", "✉️ Ready message for the user"), f"invite|{pid}")],
             [button(L(lang, "🧩 کانفیگ‌ها", "🧩 Configs"), f"configs|{pid}"), button(L(lang, "👁 فعالیت", "👁 Activity"), f"activity|{pid}")],
             [button(L(lang, "✏️ تغییر اسم", "✏️ Rename"), f"name|{pid}"), button(L(lang, "♻️ صفر کردن مصرف", "♻️ Reset usage"), f"sure|reset|{pid}")],
             [button(L(lang, "⏸ خاموش کردن", "⏸ Turn off") if p["on"] else L(lang, "▶️ روشن کردن", "▶️ Turn on"), f"toggle|{pid}", None if p["on"] else "success"),
@@ -566,6 +567,12 @@ def admin(chat, lang, what, a, edit):
         return activity_page(lang, a[0])
     if what == "activity":
         return activity_page(lang, a[0])
+    if what == "invite":  # a message of its own, without buttons, ready to be forwarded
+        with P.lock:
+            p = find(a[0])
+            text = P.invite(p, lang) if p else ""
+        show(chat, esc(text) or sub_text(p, lang) if p else L(lang, "این کاربر دیگه نیست.", "This user is gone."))
+        return None
     if what == "configs":
         return configs(chat, lang, a[0])
     if what == "sure" and a[0] in SURE:

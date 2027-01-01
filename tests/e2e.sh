@@ -329,8 +329,8 @@ check "days wait for the first connection" api_is iran "[(p['wait'], p['expires'
 check "the same name is refused" not api iran people/add '{"name":" LIVE "}'
 check "names can be changed" api iran people/edit "{\"id\":\"$BID\",\"name\":\"Baba\"}"
 check "a template without the user is refused" not api iran label '{"text":"@Alirewa"}'
-check "set the name template" api iran label '{"text":"@Alirewa - {user}"}'
-check "the template reaches the other panel" soon api_is foreign "d['label'] == '@Alirewa - {user}'"
+check "set the name template" api iran label '{"text":"@Alirewa - {user}","support":"@helper"}'
+check "the template reaches the other panel" soon api_is foreign "d['label'] == '@Alirewa - {user}' and d['support'] == '@helper'"
 check "configs are named after it" api_is foreign "all('%40Alirewa%20-%20' in l['text'] for p in d['people'] for g in p['groups'] for l in g['links'] if l['key'] == 'reality')"
 check "Iran is Iran" api_is foreign "S['iran']['place'] == ['ایران', 'Iran']"
 check "the country of the foreign server was found" soon api_is iran "S['main']['place'] and len(S['main']['country']) == 2"

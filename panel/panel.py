@@ -871,7 +871,7 @@ def merge(msg, sender):
         split_names()
         label = msg.get("label") or {"text": "", "at": 0}
         if int(label["at"]) > state["label"]["at"] and "{user}" in str(label["text"]) and len(label["text"]) <= 60 and label["text"].isprintable():
-            state["label"] = {"text": label["text"], "at": int(label["at"])}
+            state["label"] = {"text": label["text"], "support": contact(label.get("support")), "at": int(label["at"])}
             save()
         route = msg.get("route") or {"mode": "", "at": 0}
         if route["mode"] in ROUTES and int(route["at"]) > state["route"]["at"]:
@@ -1642,9 +1642,9 @@ def overview():
         s["place"] = COUNTRIES.get(s["country"])
     servers.sort(key=lambda s: (s["role"] != "iran", s["id"]))
     found = all_devices()
-    return {"me": my_id(), "age": round(time.time() - STARTED), "user": state["password"]["user"], "route": state["route"]["mode"], "label": state["label"]["text"], "servers": servers, "ports": {k: {"port": p, "net": n} for k, (p, n) in PROTOCOLS.items()},
+    return {"me": my_id(), "age": round(time.time() - STARTED), "user": state["password"]["user"], "route": state["route"]["mode"], "label": state["label"]["text"], "support": state["label"].get("support", ""), "servers": servers, "ports": {k: {"port": p, "net": n} for k, (p, n) in PROTOCOLS.items()},
             "apps": {k: [{"name": a["name"], "icon": a["icon"], **app_links(a)} for a in v] for k, v in APPS.items()},
-            "people": [{"id": p["id"], "name": p["name"], "on": p["on"], "token": p["token"],
+            "people": [{"id": p["id"], "name": p["name"], "on": p["on"], "token": p["token"], "message": {x: invite(p, x) for x in INVITE},
                         "used": used(p), "quota": p["quota"], "expires": p["expires"], "active": allowed(p),
                         "limit": p["devices"], "wait": p["wait"], "monthly": bool(p["period"]), "log": bool(p["log"]),
                         "renew": p["cycle"] + p["period"] * 86400 if p["period"] else 0,
@@ -1740,12 +1740,18 @@ def act_people_edit(b):
     share()
 
 
+def contact(text):
+    """Whom a user writes to: a Telegram name, a phone number or a link."""
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= 60 and text.isprintable() else ""
+
+
 def act_label(b):
     text = " ".join(str(b.get("text", "")).split())
     if "{user}" not in text or len(text) > 60 or not text.isprintable() or re.search(r"[{}]", re.sub(r"\{(user|server|protocol)\}", "", text)):
         raise Fail("قالب باید {user} رو داشته باشه و حداکثر ۶۰ حرف باشه. مثلاً: @Alirewa - {user}",
                    "The template needs {user} and at most 60 letters. Example: @Alirewa - {user}")
-    state["label"] = {"text": text, "at": now_ms()}
+    state["label"] = {"text": text, "support": contact(b.get("support", state["label"].get("support"))), "at": now_ms()}
     save()
     share()
 
@@ -2247,6 +2253,28 @@ def subscriptions(p):
     if on_domain():
         found[my_id()] = sub_url(p)
     return sorted(found.items(), key=lambda x: (x[0] != "iran", x[0]))
+
+
+INVITE = {
+    "fa": ("لینک اشتراک شما:", "لینک ساب داخلی (بدون فیلترشکن باز می‌شود):", "لینک ساب خارجی (ممکن است بدون فیلترشکن باز نشود):",
+           "نام اشتراک: {}", "حجم اشتراک: {}", "{} گیگابایت", "مدت اشتراک: {}", "{} روز", "نامحدود", "پشتیبانی تلگرام: {}"),
+    "en": ("Your subscription:", "Link inside Iran (opens without a VPN):", "Link abroad (may need a VPN to open):",
+           "Name: {}", "Data: {}", "{} GB", "Time: {}", "{} days", "Unlimited", "Telegram support: {}")}
+
+
+def invite(p, lang="fa"):
+    """The message the admin sends to a new user. Empty while no server has a domain."""
+    head, home, abroad, name, data, gb, time_, days, free, help_ = INVITE[lang]
+    found, n = subscriptions(p), p["wait"] or days_left(p)
+    if not found:
+        return ""
+    out = [head, ""]
+    for key, url in found:
+        out += [home if key == "iran" else abroad, url, ""]
+    out += [name.format(p["name"]), data.format(gb.format(f"{p['quota'] / GB:.2f}".rstrip("0").rstrip(".")) if p["quota"] else free),
+            time_.format(free if n is None else days.format(n))]
+    support = state["label"].get("support")
+    return "\n".join(out + (["", help_.format(support)] if support else []))
 
 
 def status_line(p):

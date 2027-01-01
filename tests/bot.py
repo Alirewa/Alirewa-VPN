@@ -117,6 +117,8 @@ for data in ("list|0", f"user|{pid}", "servers", "protocols", "route", "new", "s
     m = press(4200, data)
     if not (m and m["text"] and "⚠️" not in m["text"][:3] and all(len(b.encode()) <= 64 for b in buttons(m) if not b.startswith("https"))):
         check(f"admin screen {data}: {m and m['text'][:80]}", False)
+m = press(4200, f"invite|{pid}")
+check("the ready message", f"/u/{me['token']}/sub" in m["text"] and me["name"] in m["text"] and "100" in m["text"])
 press(4200, "new")
 m = text(4200, "Nima")
 nima = P.state["people"][-1]
