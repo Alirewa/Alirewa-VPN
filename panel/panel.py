@@ -2636,8 +2636,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.family(m.group(1), m.group(2) or "")
         self.reply(404, "404")
 
-    do_HEAD = None
-
     def asset(self, name):
         if name not in ("index.html", "app.css", "app.js", "icons.js", "theme.js", "person.js", "icon.svg", "vazirmatn.woff2") \
                 and name not in ICONS and not name.startswith("flags/"):
