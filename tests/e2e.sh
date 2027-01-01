@@ -207,7 +207,7 @@ newip iran $I 10.9.2.3
 foreign_knows() { in_m foreign grep -q '"iran_ip": "10.9.2.3"' /etc/alirewa-tunnel/server.json; }
 check "the foreign server finds the new iran address" slow foreign_knows
 check "the reverse path works again" slow path_state reverse OK
-check "the internet still works" net
+check "the internet still works" soon net # the core looks for a living path every 15 seconds
 # one at a time: two servers without a domain that move at the same moment cannot find each other
 newip foreign 10.9.1.3 $F
 check "moving back works too" slow on_iran $F

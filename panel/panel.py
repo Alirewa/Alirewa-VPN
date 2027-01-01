@@ -2276,6 +2276,7 @@ OURS = {device: {"name": "Alirewa VPN", "repo": "Alirewa/Alirewa-VPN-Client", "f
 REPOS = sorted({a["repo"] for apps in (*APPS.values(), OURS.values()) for a in apps if "repo" in a})
 # the user page may hand a link over to these apps, and to nothing else
 CSP += "; frame-src " + " ".join(sorted({"alirewa:", *(a["add"].split("/")[0] for apps in APPS.values() for a in apps if a["add"])}))
+app_tries = {}  # repo -> when GitHub was last asked; a failed try waits before the next one
 releases = {}  # repo -> {"tag", "files", "at"}, kept in ETC/apps.json
 
 
@@ -2296,8 +2297,9 @@ def fetch_apps():
         return "" if code else out
     changed = False
     for repo in REPOS:
-        if time.time() - releases.get(repo, {}).get("at", 0) < 6 * 3600:
+        if time.time() - releases.get(repo, {}).get("at", 0) < 6 * 3600 or time.time() - app_tries.get(repo, 0) < 1800:
             continue
+        app_tries[repo] = time.time()
         try:
             r = json.loads(get(f"https://api.github.com/repos/{repo}/releases/latest"))
             tag, files = str(r["tag_name"]), [str(a["name"]) for a in r["assets"]]
