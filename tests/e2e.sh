@@ -437,11 +437,11 @@ class H(BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
 ThreadingHTTPServer(("127.0.0.1", 8099), H).serve_forever()
 PY
-in_m foreign bash -c 'mkdir -p /etc/systemd/system/alirewa-panel.service.d; printf "[Service]\nEnvironment=ALIREWA_TG=http://127.0.0.1:8099\n" >/etc/systemd/system/alirewa-panel.service.d/tg.conf; systemctl daemon-reload; systemd-run -q --unit=tg python3 /root/tg.py; sleep 1'
+in_m foreign bash -c 'mkdir -p /etc/systemd/system/alirewa-panel.service.d; printf "[Service]\nEnvironment=ALIREWA_TG=http://127.0.0.1:8099\n" >/etc/systemd/system/alirewa-panel.service.d/tg.conf; systemctl daemon-reload; systemctl restart alirewa-panel; systemd-run -q --unit=tg python3 /root/tg.py; sleep 1; for _ in $(seq 30); do curl -so /dev/null http://127.0.0.1:2095/ && break; sleep 1; done'
 BOT="123456:$(printf 'Ab%.0s' $(seq 18))"
 bot_new() { api "$1" bot/create "{\"server\":\"main\",\"token\":\"$2\",\"admins\":\"4200\"}"; }
 check "a wrong token is refused" not bot_new iran nonsense
-check "create the bot from the iran panel" bot_new iran "$BOT"
+check "create the bot from the iran panel" soon bot_new iran "$BOT"
 check "the token stays hidden" bash -c "! grep -q '$BOT' /tmp/out && ! grep -rq '$BOT' /srv/iran/etc/alirewa-tunnel && [ \$(stat -c %a /srv/foreign/etc/alirewa-tunnel/telegram.json) = 600 ]"
 check "the iran panel sees the bot" soon api_is iran "S['main']['bot']['name'] == 'alirewa_test_bot'"
 printf 'https://example.com/u/%s/sub' "$(api iran state | python3 -c "import json,sys; print(next(p['token'] for p in json.load(sys.stdin)['people'] if p['id'] == '$BID'))")" >/srv/foreign/root/tg.in
