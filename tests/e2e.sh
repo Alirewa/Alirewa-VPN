@@ -240,7 +240,8 @@ check "used up: cut off on iran" slow user_is iran False
 check "used up: cut off on foreign too" slow user_is foreign False
 slow not use_it >/dev/null || true
 check "the connection really stops" not use_it
-check "reset the usage" api foreign people/edit "{\"id\":\"$BID\",\"gb\":\"1\",\"reset\":1}"
+sleep 20 # both panels must know the last bytes, the limit here is only 1 KB
+check "reset the usage" api foreign people/edit "{\"id\":\"$BID\",\"reset\":1}"
 check "active again on iran" slow user_is iran True
 check "no limit again" api iran people/edit "{\"id\":\"$BID\",\"gb\":\"\",\"days\":\"\"}"
 check "user connects again" slow use_it
@@ -327,7 +328,7 @@ check "site from a ZIP" in_m iran bash -c '
 import zipfile
 z = zipfile.ZipFile(\"s.zip\", \"w\"); z.writestr(\"my/index.html\", \"hello-zip\"); z.writestr(\"my/a/b.txt\", \"x\"); z.writestr(\"my/../../evil\", \"x\")"
   up() { curl -ksS --fail-with-body -b /root/jar -H "X-Panel: $1" --data-binary @/tmp/s.zip "$(Alirewa link)api/sites/upload?domain=$2" >/dev/null; }
-  ! up 0 zip.test && ! up 1 example.com && up 1 zip.test && up 1 zip.test || exit 1
+  ! up 0 zip.test && ! up 1 debian.org && up 1 zip.test && up 1 zip.test || exit 1
   D=/var/lib/alirewa-sites; find $D; test ! -e $D/evil && test ! -e /var/lib/evil && test -f $D/zip.test/a/b.txt &&
   grep -q "root \* $D/zip.test" /etc/caddy/Caddyfile && runuser -u caddy -- cat $D/zip.test/index.html | grep -q hello-zip'
 check "showcase site" in_m iran bash -c '
