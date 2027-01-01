@@ -1,4 +1,5 @@
 """The state at the top of the user page: python tests/status.py"""
+import importlib.util
 import os
 import subprocess
 import tempfile
@@ -31,7 +32,10 @@ me["on"] = True
 check("the page has every word filled in", all("{{" not in P.person_page(me, x) for x in ("fa", "en")))
 
 # a reload of the web server that never ends
-calls, real, P.CADDYFILE = [], P.run, os.path.join(tempfile.mkdtemp(), "Caddyfile")
+calls, spec = [], importlib.util.spec_from_file_location("fresh", P.__file__)  # the preview has replaced these functions in P
+Q = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(Q)
+Q.caddy_config, Q.CADDYFILE = lambda: "", os.path.join(tempfile.mkdtemp(), "Caddyfile")
 
 
 def stuck(cmd, stdin=None, timeout=60):
@@ -41,9 +45,8 @@ def stuck(cmd, stdin=None, timeout=60):
     return 0, "", ""
 
 
-P.run = stuck
-P.apply_caddy()
-P.run = real
+Q.run = stuck
+Q.apply_caddy()
 check("a stuck web server is restarted", calls == ["validate", "reload-or-restart", "restart"])
 print("ALL PASSED" if not bad else f"{len(bad)} failed")
 raise SystemExit(bool(bad))

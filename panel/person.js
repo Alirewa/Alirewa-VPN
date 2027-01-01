@@ -19,6 +19,8 @@ const ua = navigator.userAgent;
 const device = /iphone|ipad/i.test(ua) ? 'ios' : /windows/i.test(ua) ? 'windows' : /mac/i.test(ua) ? 'mac' : 'android', own = $(`[data-for="${device}"]`);
 if ($('#ours')) $('#ours').hidden = device === 'ios' || device === 'mac'; // no version for these yet
 all('[data-get]', a => { a.hidden = a.dataset.get !== device; });
+const small = device === 'android' || device === 'ios';
+$('#device').firstElementChild.hidden = !small; $('#device').lastElementChild.hidden = small; $('#kind').textContent = small ? words.phone : words.computer;
 if (own) own.parentNode.prepend(own); // the apps of this device come first
 const first = $('[data-route]');
 if (first) route(first.dataset.route);
@@ -44,7 +46,6 @@ document.addEventListener('click', e => {
   if (!b) return;
   const d = b.dataset;
   if (d.route) route(d.route);
-  if (d.mode) mode(d.mode);
   if ('close' in d) popup.close();
   if (d.copy) {
     (navigator.clipboard ? navigator.clipboard.writeText(d.copy) : Promise.reject())
@@ -85,14 +86,10 @@ async function look() {
   $('#me strong').textContent = !r.active ? words.ended : r.vpn ? words.yes : words.no;
   $('#me .small').textContent = !r.active ? '' : r.devices || (r.vpn ? words.here : words.open);
   for (const k of ['left', 'of', 'days', 'via', 'place']) $(`[data-live="${k}"]`).textContent = r[k];
-  const flag = $('.fact .flag'), ring = $('.ring');
+  const flag = $('.node .flag'), store = $('.store progress');
   if (flag && r.code && !flag.src.endsWith(`/${r.code}.svg`)) flag.src = `/assets/flags/${r.code}.svg`;
-  if (ring) { ring.lastElementChild.setAttribute('stroke-dasharray', `${r.part} 100`); ring.classList.toggle('low', r.part <= 10); }
+  if (store) { store.value = r.part; store.classList.toggle('low', r.part <= 10); }
 }
-function mode(name) {
-  all('[data-mode]', b => { const on = b.dataset.mode === name; b.setAttribute('aria-pressed', on); if (on) $('#mode').textContent = b.dataset.text; });
-}
-mode(device === 'android' || device === 'ios' ? 'tun' : 'system');
 $('#check').addEventListener('click', async e => {
   const b = e.currentTarget;
   if (b.classList.contains('busy')) return;

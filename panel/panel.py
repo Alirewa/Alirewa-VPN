@@ -2470,8 +2470,7 @@ WORDS = {
            "file": "دانلود فایل", "copy": "کپی", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن را کپی کنید",
            "yes": "آنلاین", "no": "آفلاین", "ended": "اشتراک پایان یافته است", "lost": "سرور پاسخ نمی‌دهد", "here": "این دستگاه به وی‌پی‌ان متصل است.", "open": "برای اتصال، برنامهٔ وی‌پی‌ان را باز کنید.",
            "ondevices": "{} دستگاه متصل است.", "onof": "{} از {} دستگاه متصل است.", "recheck": "بررسی دوبارهٔ اتصال", "upto": "تا {} دستگاه", "ping": "پینگ", "pingnote": "زمان پاسخ سرور از همین دستگاه",
-           "modes": "حالت‌های اتصال در برنامه", "proxy": "پراکسی", "system": "پراکسی سیستم", "proxynote": "حالت پراکسی: فقط برنامه‌هایی که آدرس پراکسی را در آن‌ها وارد می‌کنید از وی‌پی‌ان عبور می‌کنند.",
-           "systemnote": "حالت پراکسی سیستم: مرورگر و بیشتر برنامه‌های کامپیوتر از وی‌پی‌ان عبور می‌کنند.", "tunnote": "حالت TUN: همهٔ برنامه‌ها از وی‌پی‌ان عبور می‌کنند. روی گوشی همیشه همین حالت فعال است.", "straight": "اتصال مستقیم"},
+           "you": "دستگاه شما", "phone": "گوشی", "computer": "کامپیوتر", "straight": "اتصال مستقیم"},
     "en": {"dir": "ltr", "title": "Connect", "lead": "This link is personal. Please do not share it with others.",
            "other": "فارسی", "otherlang": "fa", "device": "Device", "android": "Android", "ios": "iPhone",
            "windows": "Windows", "mac": "Mac", "volume": "Data left", "time": "Time left", "of": "of {}", "used": "Used: {}",
@@ -2484,8 +2483,7 @@ WORDS = {
            "file": "Get file", "copy": "Copy", "qr": "QR code", "copied": "Copied", "copythis": "Copy this text",
            "yes": "Online", "no": "Offline", "ended": "Your plan has ended", "lost": "The server does not answer", "here": "This device is connected to the VPN.", "open": "Open your VPN app to connect.",
            "ondevices": "Connected devices: {}", "onof": "Connected devices: {} of {}", "recheck": "Check the connection again", "upto": "up to {} devices", "ping": "Ping", "pingnote": "How fast the server answers this device",
-           "modes": "Connection modes of the app", "proxy": "Proxy", "system": "System proxy", "proxynote": "Proxy: only the programs you give the proxy address to use the VPN.",
-           "systemnote": "System proxy: the browser and most programs of the computer use the VPN.", "tunnote": "TUN: every program uses the VPN. A phone always works this way.", "straight": "Direct connection"},
+           "you": "Your device", "phone": "Phone", "computer": "Computer", "straight": "Direct connection"},
 }
 
 
@@ -2531,9 +2529,9 @@ def person_page(p, lang):
 
     say = lambda x: str(x).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")) if lang == "fa" else str(x)
 
-    def fact(pic, label, text, more="", key="", under=""):
-        return (f'<div class="fact">{pic}<div class="stack"><span class="small"{f' data-live="{under}"' if under == "via" else ""}>{label}</span>'
-                f'<strong data-live="{key}">{text}</strong>{f'<span class="small" data-live="{under}">{more}</span>' if more else ""}</div></div>')
+    def fact(label, text, more, key, under=""):
+        return (f'<div class="stack"><span class="small">{label}</span><strong data-live="{key}">{text}</strong>'
+                f'<span class="small"{f' data-live="{under}"' if under else ""}>{more}</span></div>')
 
     def copy(text, label, style=""):
         return f'<button class="btn{style}" type="button" data-icon="copy" data-copy="{html.escape(text)}">{label}</button>'
@@ -2543,11 +2541,9 @@ def person_page(p, lang):
                 f'data-text="{html.escape(text)}" aria-haspopup="dialog"><span>{w["qr"]}</span></button>')
     with open(WEB + "/person.html", encoding="utf-8") as f:
         page = f.read()
-    flag = f'<img class="flag" src="/assets/flags/{now["code"]}.svg" width="40" height="40" alt="">' if now["code"] else '<span class="chip" data-icon="globe"></span>'
-    ring = (f'<svg class="ring{" low" if now["part"] <= 10 else ""}" viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">'
-            f'<circle cx="20" cy="20" r="17" pathLength="100"/><circle cx="20" cy="20" r="17" pathLength="100" stroke-dasharray="{now["part"]} 100"/></svg>')
-    facts = (fact(flag, now["via"], now["place"], key="place", under="via") + fact(ring, w["volume"], now["left"], now["of"], "left", "of")
-             + fact('<span class="chip" data-icon="clock"></span>', w["time"], now["days"], w["upto"].format(say(p["devices"])) if p["devices"] else "", key="days"))
+    flag = f'<img class="flag" src="/assets/flags/{now["code"]}.svg" width="56" height="56" alt="">' if now["code"] else '<span data-icon="globe"></span>'
+    facts = (fact(w["volume"], now["left"], now["of"], "left", "of") + fact(w["time"], now["days"], w["upto"].format(say(p["devices"])) if p["devices"] else "", "days")
+             + (f'<progress max="100" value="{now["part"]}"{' class="low"' if now["part"] <= 10 else ""} aria-label="{w["volume"]}"></progress>' if p["quota"] else ""))
     over = "" if allowed(p) else f'<p class="callout callout--warn">{w["over"]}</p>'
     found, ends = all_links(p, True), dict(entries())
     everything = "\n".join(t for _, items in found for k, t in items if k != "wireguard")
@@ -2590,7 +2586,7 @@ def person_page(p, lang):
         groups += f'<ul class="lines"{f" data-from={chr(34)}{where}{chr(34)}" if len(found) > 1 else ""}>{"".join(rows)}</ul>'
     if len(found) > 1:
         groups = f'<div class="tabs" role="group" aria-label="{w["way"]}">{tabs}</div>{groups}'
-    values = {**w, "lang": lang, "guides": guides, "configs": groups, "subscribe": ours + subscribe, "facts": facts, "over": over,
+    values = {**w, "lang": lang, "guides": guides, "configs": groups, "subscribe": ours + subscribe, "facts": facts, "flag": flag, "via": now["via"], "place": now["place"], "over": over,
               "all": copy(everything, w["copyall"], "" if sub else " btn--primary") if everything else "",
               "how": w["appsnote"] if sub else w["appscopy"], "name": html.escape(p["name"])}
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], page)

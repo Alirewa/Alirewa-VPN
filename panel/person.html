@@ -9,20 +9,20 @@
 <script src="/assets/theme.js"></script>
 <link rel="stylesheet" href="/assets/app.css">
 </head>
-<body class="glass" data-copied="{{copied}}" data-copythis="{{copythis}}" data-yes="{{yes}}" data-no="{{no}}" data-here="{{here}}" data-open="{{open}}" data-ended="{{ended}}" data-lost="{{lost}}" data-missing="{{missing}}" data-install="{{install}}">
+<body class="glass" data-copied="{{copied}}" data-copythis="{{copythis}}" data-yes="{{yes}}" data-no="{{no}}" data-here="{{here}}" data-open="{{open}}" data-phone="{{phone}}" data-computer="{{computer}}" data-ended="{{ended}}" data-lost="{{lost}}" data-missing="{{missing}}" data-install="{{install}}">
 <main class="person">
   <header class="hero" id="hero" data-state="wait">
     <div class="head"><h1><bdi>{{name}}</bdi></h1><a class="btn btn--quiet" href="?lang={{otherlang}}" lang="{{otherlang}}">{{other}}</a></div>
-    <div class="dial">
-      <svg class="rings" viewBox="-264 -264 528 528" aria-hidden="true"><path id="ring" d="M105.3 0.0C106.1 16.9 99.6 38.0 90.2 52.1C80.8 66.2 63.9 76.5 48.8 84.6C33.8 92.6 16.2 100.6 0.0 100.5C-16.2 100.4 -34.2 92.3 -48.3 83.7C-62.4 75.1 -76.0 62.8 -84.6 48.9C-93.2 34.9 -98.8 16.9 -99.8 0.0C-100.8 -16.9 -98.6 -37.1 -90.8 -52.4C-83.0 -67.8 -68.2 -85.0 -53.1 -92.0C-38.0 -99.0 -16.7 -96.1 -0.0 -94.4C16.7 -92.7 33.0 -89.2 47.2 -81.7C61.4 -74.2 75.5 -62.8 85.2 -49.2C94.9 -35.6 104.4 -16.9 105.3 0.0z"/><use href="#ring" transform="rotate(19) scale(1.22)" opacity="0.86"/><use href="#ring" transform="rotate(38) scale(1.44)" opacity="0.72"/><use href="#ring" transform="rotate(57) scale(1.66)" opacity="0.58"/><use href="#ring" transform="rotate(76) scale(1.88)" opacity="0.44"/><use href="#ring" transform="rotate(95) scale(2.10)" opacity="0.30"/><use href="#ring" transform="rotate(114) scale(2.32)" opacity="0.16"/></svg>
-      <button type="button" id="check" data-icon="power" aria-label="{{recheck}}" title="{{recheck}}"></button>
+    <div class="passage">
+      <svg viewBox="0 0 640 240" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="deep" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity="0.26"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient><linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="0" y1="34" x2="0" y2="200"><stop offset="0" stop-color="currentColor"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+        <path class="mouth" fill="url(#deep)" d="M14 212C140 212 130 12 320 12S500 212 626 212z"/><path class="rim" stroke="url(#fade)" d="M60 212C172 212 168 34 320 34S468 212 580 212M116 212C208 212 206 56 320 56S432 212 524 212" vector-effect="non-scaling-stroke"/>
+        <path class="way" d="M14 212C140 212 130 12 320 12S500 212 626 212" vector-effect="non-scaling-stroke"/><path class="flow" d="M14 212C140 212 130 12 320 12S500 212 626 212" pathLength="100" vector-effect="non-scaling-stroke"/></svg>
+      <div class="state"><p id="me" role="status"><strong><span class="sk sk--title"></span></strong><span class="small"></span></p>
+        <button type="button" class="ping" id="check" data-icon="hysteria" title="{{pingnote}}"><span class="sr">{{recheck}}. {{ping}}</span><bdi id="ping" dir="ltr">··· ms</bdi></button></div>
+      <div class="foot"><span class="node" id="device"><span data-icon="phone"></span><span data-icon="computer" hidden></span></span><span class="small">{{you}}</span><strong id="kind">&nbsp;</strong></div>
+      <div class="foot foot--end"><span class="node">{{flag}}</span><span class="small" data-live="via">{{via}}</span><strong data-live="place">{{place}}</strong></div>
     </div>
-    <div class="state"><p id="me" role="status"><strong><span class="sk sk--title"></span></strong><span class="small"></span></p>
-      <span class="ping" data-icon="hysteria" title="{{pingnote}}"><span class="sr">{{ping}}</span><bdi id="ping" dir="ltr">··· ms</bdi></span></div>
-    <div class="modes"><div class="tabs" role="group" aria-label="{{modes}}">
-      <button type="button" data-mode="proxy" data-icon="link" data-text="{{proxynote}}">{{proxy}}</button><button type="button" data-mode="system" data-icon="computer" data-text="{{systemnote}}">{{system}}</button><button type="button" data-mode="tun" data-icon="globe" data-text="{{tunnote}}">TUN</button></div>
-      <p class="small" id="mode"></p></div>
-    <div class="glance">{{facts}}</div>
+    <div class="store">{{facts}}</div>
   </header>
   {{over}}
   {{subscribe}}
