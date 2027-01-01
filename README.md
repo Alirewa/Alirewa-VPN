@@ -298,7 +298,7 @@ No. No tunnel can, because nothing leaves the country. The Iran panel itself sta
 ## Related projects
 
 - **[V2ray-Configs](https://github.com/Alirewa/V2ray-Configs)**: no server of your own? A free subscription link with configs collected every 15 minutes.
-- **[Alirewa VPN Client](https://github.com/Alirewa/Alirewa-VPN-Client)**: the app for this panel, in the making. Android and Windows first.
+- **[Alirewa VPN Client](https://github.com/Alirewa/Alirewa-VPN-Client)**: the app for this panel, for Android and Windows. A user opens their page, presses **Add with one tap**, and every server is in the app.
 
 ## Contributing
 

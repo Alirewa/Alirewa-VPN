@@ -308,7 +308,7 @@ bash alirewa/install.sh
 ## پروژه‌های مرتبط
 
 - **[V2ray-Configs](https://github.com/Alirewa/V2ray-Configs):** سرور نداری؟ یه لینک اشتراک رایگان که کانفیگ‌هاش هر ۱۵ دقیقه جمع می‌شن.
-- **[Alirewa VPN Client](https://github.com/Alirewa/Alirewa-VPN-Client):** برنامهٔ اختصاصی همین پنل، در حال ساخت. اول اندروید و ویندوز.
+- **[Alirewa VPN Client](https://github.com/Alirewa/Alirewa-VPN-Client):** برنامهٔ اختصاصی همین پنل برای اندروید و ویندوز. کاربر توی صفحهٔ خودش «افزودن با یک لمس» رو می‌زنه و همهٔ سرورها میان داخل برنامه.
 
 ## همکاری
 
