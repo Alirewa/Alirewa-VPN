@@ -1047,7 +1047,7 @@ def merge(msg, sender):
         if was != msg["entry"]:
             state["remotes"][sender] = msg["entry"]
             save()
-            if state["role"] == "iran" and was.get("domain") != msg["entry"].get("domain"):  # the tunnel has a rule for this name
+            if state["role"] == "iran" and (was.get("domain") or "") != (msg["entry"].get("domain") or ""):  # the tunnel has a rule for this name
                 threading.Thread(target=run, args=([CLI, "apply"],), daemon=True).start()
         peers[sender] = {"view": msg["view"], "at": time.time(), "watch": bool(msg["watch"]),
                          "devices": clean_devices(msg.get("devices", {}))}
