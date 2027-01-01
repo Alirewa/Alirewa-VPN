@@ -2270,7 +2270,12 @@ APPS = {
         {"name": "Hiddify", "icon": "hiddify", "repo": "hiddify/hiddify-app", "files": {"": r"Hiddify-MacOS\.dmg"},
          "add": "hiddify://import/{url}#{name}"}],
 }
-REPOS = sorted({a["repo"] for apps in APPS.values() for a in apps if "repo" in a})
+# our own app: it gets everything from one code, see license_code
+OURS = {device: {"name": "Alirewa VPN", "repo": "Alirewa/Alirewa-VPN-Client", "files": {"": rx}} for device, rx in
+        (("android", r"AlirewaVPN-[\d.]+-android-universal\.apk"), ("windows", r"AlirewaVPN-[\d.]+-windows-setup\.exe"))}
+REPOS = sorted({a["repo"] for apps in (*APPS.values(), OURS.values()) for a in apps if "repo" in a})
+# the user page may hand a link over to these apps, and to nothing else
+CSP += "; frame-src " + " ".join(sorted({"alirewa:", *(a["add"].split("/")[0] for apps in APPS.values() for a in apps if a["add"])}))
 releases = {}  # repo -> {"tag", "files", "at"}, kept in ETC/apps.json
 
 
@@ -2447,7 +2452,7 @@ WORDS = {
            "nolimit": "نامحدود", "days": "{} روز", "over": "اعتبارت تموم شده. برای تمدید به مدیر پیام بده.",
            "apps": "برنامه‌ها", "appsnote": "یکی رو نصب کن و «افزودن» رو بزن. اگه این دکمه رو نداشت، لینک اشتراک رو کپی کن و توی برنامه واردش کن.",
            "appscopy": "یکی رو نصب کن، «کپی همه» رو بزن و توی برنامه از کلیپ‌بورد واردش کن.",
-           "sub": "لینک اشتراک", "app": "باز کردن در Alirewa VPN", "code": "کپی شناسهٔ اشتراک", "spare": "زاپاس، اگه لینک بالا باز نشد:", "subnote": "همهٔ سرورها رو یکجا به برنامه اضافه می‌کنه و خودش به‌روز می‌مونه.", "scan": "با برنامهٔ روی گوشی این کد رو اسکن کن.", "close": "بستن",
+           "sub": "لینک اشتراک", "app": "افزودن با یک لمس", "appnote": "برنامهٔ خودمون. نصبش کن، بعد «افزودن با یک لمس» رو بزن تا همهٔ سرورها خودشون بیان داخل برنامه.", "getfor": "دانلود برای {}", "missing": "{} هنوز روی این دستگاه نصب نیست.", "code": "کپی شناسهٔ اشتراک", "spare": "زاپاس، اگه لینک بالا باز نشد:", "subnote": "همهٔ سرورها رو یکجا به برنامه اضافه می‌کنه و خودش به‌روز می‌مونه.", "scan": "با برنامهٔ روی گوشی این کد رو اسکن کن.", "close": "بستن",
            "install": "دانلود", "version": "نسخهٔ {}", "places": "هم‌زمان روی {} دستگاه کار می‌کنه.", "import": "افزودن", "copyall": "کپی همه", "ways": "کانفیگ‌ها، تک‌تک", "waysnote": "اگه یکی وصل نشد، یکی دیگه رو امتحان کن.", "way": "مسیر",
            "iran": "از طریق ایران", "direct": "مستقیم به {}",
            "file": "دانلود فایل", "copy": "کپی", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن رو کپی کن",
@@ -2458,7 +2463,7 @@ WORDS = {
            "nolimit": "Unlimited", "days": "{} days", "over": "Your plan has ended. Ask the admin to renew it.",
            "apps": "Apps", "appsnote": "Install one and press Import. If it has no such button, copy the subscription link and add it in the app.",
            "appscopy": "Install one, press Copy all, then import from the clipboard in the app.",
-           "sub": "Subscription link", "app": "Open in Alirewa VPN", "code": "Copy the subscription ID", "spare": "Spare, if the link above does not open:", "subnote": "Adds every server to the app at once and keeps them up to date.", "scan": "Scan this code with the app on your phone.", "close": "Close",
+           "sub": "Subscription link", "app": "Add with one tap", "appnote": "Our own app. Install it, then press Add with one tap and every server comes in by itself.", "getfor": "Download for {}", "missing": "{} is not installed on this device yet.", "code": "Copy the subscription ID", "spare": "Spare, if the link above does not open:", "subnote": "Adds every server to the app at once and keeps them up to date.", "scan": "Scan this code with the app on your phone.", "close": "Close",
            "install": "Download", "version": "Version {}", "places": "Works on {} devices at the same time.", "import": "Import", "copyall": "Copy all", "ways": "Configs, one by one", "waysnote": "If one does not connect, try another.", "way": "Route",
            "iran": "Through Iran", "direct": "Direct to {}",
            "file": "Get file", "copy": "Copy", "qr": "QR code", "copied": "Copied", "copythis": "Copy this text",
@@ -2503,16 +2508,20 @@ def person_page(p, lang):
     spare = "".join(f'<p class="small">{w["spare"]}</p><div class="linkbox"><code dir="ltr">{html.escape(u)}</code>{copy(u, w["copy"], " btn--quiet")}</div>'
                     for k, u in subscriptions(p) if k != my_id())
     code = license_code(p)
-    mine = f'<div class="actions"><a class="btn" href="alirewa://{code}" data-icon="key">{w["app"]}</a>{copy(code, w["code"], " btn--quiet")}</div>' if code else ""
+    gets = "".join(f'<a class="btn" href="{html.escape(app_links(a)["links"][0][1])}" rel="noreferrer" data-icon="download" data-get="{device}">{w["getfor"].format(w[device])}</a>'
+                   for device, a in OURS.items())
+    ours = (f'<section class="card ours" id="ours"><img src="/assets/icon.svg" width="72" height="72" alt=""><div class="stack"><h2><bdi>Alirewa VPN</bdi></h2><p class="note">{w["appnote"]}</p></div>'
+            f'<div class="ours-do"><a class="btn btn--primary" href="alirewa://{code}" data-app="Alirewa VPN" data-icon="plus">{w["app"]}</a>{gets}</div>'
+            f'{copy(code, w["code"], " btn--quiet")}</section>') if code else ""
     subscribe = (f'<section class="card sub"><div class="stack"><h2>{w["sub"]}</h2><p class="note">{w["subnote"]}</p></div>'
-                 f'<div class="sub-do"><code class="code" dir="ltr">{html.escape(sub)}</code><div class="actions">{copy(sub, w["copy"], " btn--primary")}'
-                 f'{scan("sub/sub", w["sub"], sub)}</div>{mine}{spare}</div><img class="qr" src="{p["token"]}/sub/sub.svg" alt="{w["qr"]}"></section>') if sub else ""
+                 f'<div class="sub-do"><code class="code" dir="ltr">{html.escape(sub)}</code><div class="actions">{copy(sub, w["copy"], "" if code else " btn--primary")}'
+                 f'{scan("sub/sub", w["sub"], sub)}</div>{spare}</div><img class="qr" src="{p["token"]}/sub/sub.svg" alt="{w["qr"]}"></section>') if sub else ""
     guides = ""
     for device, apps in APPS.items():
         rows = []
         for a in apps:
             deep = sub and a["add"].format(enc=quote(sub, safe=""), url=sub, name="AlirewaPanel")
-            add = f'<a class="btn" href="{html.escape(deep)}" data-icon="plus">{w["import"]}</a>' if deep else ""
+            add = f'<a class="btn" href="{html.escape(deep)}" data-app="{a["name"]}" data-icon="plus">{w["import"]}</a>' if deep else ""
             new = app_links(a)
             version_ = f'<span class="small"><bdi dir="ltr">{new["version"]}</bdi></span>' if new["version"] else ""
             get = "".join(f'<a class="ibtn{" ibtn--text" if label else ""}" href="{html.escape(url_)}" rel="noreferrer" title="{w["install"]}" aria-label="{w["install"]} {a["name"]} {label}"'
@@ -2535,7 +2544,7 @@ def person_page(p, lang):
         groups += f'<ul class="lines"{f" data-from={chr(34)}{where}{chr(34)}" if len(found) > 1 else ""}>{"".join(rows)}</ul>'
     if len(found) > 1:
         groups = f'<div class="tabs" role="group" aria-label="{w["way"]}">{tabs}</div>{groups}'
-    values = {**w, "lang": lang, "guides": guides, "configs": groups, "subscribe": subscribe, "usage": usage, "over": over,
+    values = {**w, "lang": lang, "guides": guides, "configs": groups, "subscribe": ours + subscribe, "usage": usage, "over": over,
               "all": copy(everything, w["copyall"], "" if sub else " btn--primary") if everything else "",
               "how": w["appsnote"] if sub else w["appscopy"], "name": html.escape(p["name"])}
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], page)
