@@ -5,9 +5,10 @@
 #   bash install.sh            asks which server this is and does the rest
 #   bash install.sh foreign    first, on the server outside Iran
 #   bash install.sh iran       then, on the server in Iran
+#   bash install.sh single     one server only, no tunnel
 set -euo pipefail
 
-VERSION="0.3.0"
+VERSION="0.4.0"
 XRAY_VERSION="v26.12.22"
 SHA_AMD64="70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e"
 SHA_ARM64="8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6"
@@ -39,6 +40,7 @@ Install:
   install.sh                     asks a few questions
   install.sh foreign [--iran-ip IP] [--name NAME] [--public-ip IP] [--sni DOMAIN]
   install.sh iran [--token TOKEN] [--public-ip IP]
+  install.sh single [--public-ip IP]     one server outside Iran, no tunnel
 
 Foreign tunnel ports: --reality-port 443 --xhttp-port 8443 --hysteria-port 443 --reverse-port 2087
 
@@ -138,10 +140,10 @@ install_self() {
   src="$(cd "$(dirname "$src")" && pwd)"
   mkdir -p "$APP/panel"
   install -m 644 "$src"/panel/* "$APP/panel/"
-  rm -rf "$APP/sites"
-  cp -r "$src/sites" "$APP/sites"
+  rm -rf "$APP/sites" "$APP/showcase"
+  cp -r "$src/showcase" "$APP/showcase"
   # Everything the Iran server needs when it cannot reach GitHub, in one file.
-  tar czf "$APP/bundle.tar.gz" --transform 's,^,alirewa/,' -C "$src" install.sh panel sites -C "$APP" "$(basename "$APP"/Xray-*.zip)"
+  tar czf "$APP/bundle.tar.gz" --transform 's,^,alirewa/,' -C "$src" install.sh panel showcase -C "$APP" "$(basename "$APP"/Xray-*.zip)"
 }
 
 tune_kernel() {
@@ -332,6 +334,9 @@ def foreign(s):
         cfg["outbounds"].pop()  # no Iran server yet, so nothing to dial
     return cfg
 
+def methods(s):
+    return [m for m in METHODS if m != "reverse" or not s.get("no_reverse")]
+
 def client_outbounds(s):
     n, addr = s["name"], s["ip"]
     return [
@@ -367,12 +372,14 @@ def iran():
     out, rules, tags = [], [], []
     for s in srv:
         out += client_outbounds(s)
+        tags += [f"t-{s['name']}-{m}" for m in methods(s)]
+        if s.get("no_reverse"):
+            continue
         inb.append({"tag": f"rev-{s['name']}", "port": s["p_reverse"], "protocol": "vless",
                     "settings": {"decryption": "none", "users": [
                         {"id": s["ruuid"], "flow": "xtls-rprx-vision",
                          "reverse": {"tag": f"t-{s['name']}-reverse"}}]},
                     "streamSettings": reverse_server(s)})
-        tags += [f"t-{s['name']}-{m}" for m in METHODS]
     # One loopback port per path, used only by "Alirewa test".
     for i, t in enumerate(tags):
         inb.append({"tag": "probe-" + t, "listen": "127.0.0.1", "port": SOCKS + 101 + i,
@@ -426,20 +433,19 @@ def add(path):
     if not s["name"].isalnum() or not s["name"].isascii():
         sys.exit("Bad server name in token.")
     for o in servers():
-        if o["name"] != s["name"] and o["p_reverse"] == s["p_reverse"]:
-            sys.exit(f"Reverse port {s['p_reverse']} is already used by '{o['name']}'. "
-                     "Reinstall the new foreign server with another --reverse-port.")
+        if o["name"] != s["name"] and o["p_reverse"] == s["p_reverse"] and not o.get("no_reverse"):
+            s["no_reverse"] = True  # that port belongs to the other server here; three paths are left
         if o["name"] == s["name"] and o["ip"] != s["ip"]:
             sys.exit(f"A server named '{s['name']}' exists ({o['ip']}). "
                      "Use another --name, or remove the old one first.")
     os.makedirs(ETC + "/servers", mode=0o700, exist_ok=True)
     save(f"{ETC}/servers/{s['name']}.json", s)
-    print(s["name"], s["p_reverse"], s["ip"])
+    print(s["name"], 0 if s.get("no_reverse") else s["p_reverse"], s["ip"])
 
 def paths():
     i = 0
     for s in servers():
-        for m in METHODS:
+        for m in methods(s):
             print(f"t-{s['name']}-{m}", SOCKS + 101 + i, s["ip"])
             i += 1
 
@@ -456,6 +462,10 @@ elif cmd == "iran-ip":
     d = load(ETC + "/server.json")
     d["iran_ip"] = "" if sys.argv[2] == "none" else sys.argv[2]
     save(ETC + "/server.json", d)
+elif cmd == "single":
+    d = load(ETC + "/server.json")
+    d["single"] = sys.argv[2] == "on"
+    save(ETC + "/server.json", d)
 elif cmd == "host":  # this server's own address, as the foreign side knows it
     print(next((s["iran_ip"] for s in servers() if s["iran_ip"]), ""))
 elif cmd == "new-server":
@@ -467,12 +477,18 @@ elif cmd == "new-server":
 PY
 }
 
+is_single() { grep -q '"single": true' $ETC/server.json 2>/dev/null; }
+
+has_tunnel() { # not on a lone server, and not on an Iran server without a foreign one
+  if [[ -f $ETC/server.json ]]; then ! is_single; else [[ -n $(find $ETC/servers -name '*.json' 2>/dev/null) ]]; fi
+}
+
 apply_config() { # build, validate, then swap; a bad config never replaces a good one
   local new="$ETC/config.new.json" out
   chown root:alirewa-tunnel "$ETC"
   chmod 750 "$ETC"
-  if [[ -d $ETC/servers && -z $(find $ETC/servers -name '*.json') ]]; then
-    systemctl disable -q --now $SERVICE 2>/dev/null || true # Iran server without a foreign one
+  if ! has_tunnel; then
+    systemctl disable -q --now $SERVICE 2>/dev/null || true
     return 0
   fi
   py build "$new"
@@ -531,7 +547,7 @@ setup_panel() { # role host sni domain
   echo "=================================================================="
   echo "  The browser warns about the certificate until you connect a domain."
   echo "  Open these in the provider firewall: $USER_PORTS"
-  if [[ $1 == iran ]]; then echo "  and for your websites: 443/tcp"; else echo "  and for the tunnel: 443/tcp 443/udp 8443/tcp"; fi
+  if [[ $1 == iran ]] || is_single; then echo "  and for your websites: 443/tcp"; else echo "  and for the tunnel: 443/tcp 443/udp 8443/tcp"; fi
 }
 
 # ------------------------------------------------------------------ foreign
@@ -560,10 +576,11 @@ keypair() { # prints: private public
 }
 
 cmd_foreign() {
-  local domain="" iran_ip="" name="main" ip="" sni="" pr=443 px=8443 ph=443 pv=2087 force=0
+  local single=0 domain="" iran_ip="" name="" ip="" sni="" pr=443 px=8443 ph=443 pv=2087 force=0
   while (($#)); do
     case "$1" in
       --force) force=1; shift; continue ;;
+      --single) single=1; shift; continue ;;
       --domain|--iran-ip|--name|--public-ip|--sni|--reality-port|--xhttp-port|--hysteria-port|--reverse-port)
         [[ $# -ge 2 ]] || die "$1 needs a value" ;;
       *) die "Unknown option: $1" ;;
@@ -588,23 +605,27 @@ cmd_foreign() {
     [[ -z $domain ]] || cmd_domain "$domain"
     return
   fi
-  [[ $name =~ ^[a-zA-Z0-9]{1,16}$ ]] && [[ $name != iran ]] || die "--name: letters and digits only, not iran"
+  [[ -z $name || $name =~ ^[a-zA-Z0-9]{1,16}$ ]] && [[ $name != iran ]] || die "--name: letters and digits only, not iran"
   [[ -z $sni || $sni =~ ^[a-zA-Z0-9.-]+$ ]] || die "--sni: not a valid domain"
   local p
   for p in "$pr" "$px" "$ph" "$pv"; do valid_port "$p" || die "Bad port: $p"; done
   [[ $pr != "$px" ]] || die "--reality-port and --xhttp-port must differ"
   check_web_ports
   install_deps
-  if [[ -z $iran_ip && -t 0 ]]; then
+  if [[ -z $iran_ip && $single == 0 && -t 0 ]]; then
     read -rp "IP of your Iran server (press Enter if you have none): " iran_ip
   fi
   [[ -z $iran_ip ]] || valid_ip "$iran_ip" || die "Not a valid IP: $iran_ip"
-  for p in "$pr" "$px"; do ! port_busy "$p" tcp || die "TCP port $p is in use. Choose another one."; done
-  ! port_busy "$ph" udp || die "UDP port $ph is in use. Choose another one."
+  if [[ $single == 0 ]]; then
+    for p in "$pr" "$px"; do ! port_busy "$p" tcp || die "TCP port $p is in use. Choose another one."; done
+    ! port_busy "$ph" udp || die "UDP port $ph is in use. Choose another one."
+  fi
   if [[ -z $ip ]]; then
     ip=$(curl -4fsS -m 10 https://api.ipify.org || curl -4fsS -m 10 https://ifconfig.me || true)
   fi
   valid_ip "$ip" || die "Could not detect the public IP. Pass --public-ip"
+  # a name of its own, so several foreign servers can join one Iran server without any options
+  [[ -n $name ]] || name="s$(printf '%s' "$ip" | sha256sum | cut -c1-4)"
 
   install_xray
   install_self
@@ -633,9 +654,15 @@ cmd_foreign() {
  "p_reality":$pr,"p_xhttp":$px,"p_hysteria":$ph,"p_reverse":$pv}
 EOF
   py new-server "$tmp/s.json"
+  [[ $single == 0 ]] || py single on
   rm -rf "$tmp"
   tune_kernel
   apply_config
+  if [[ $single == 1 ]]; then
+    open_port 443/tcp
+    setup_panel foreign "$ip" "" "$domain"
+    return
+  fi
   open_port "$pr/tcp"; open_port "$px/tcp"; open_port "$ph/udp"
   ok "Tunnel side is ready."
   setup_panel foreign "$ip" "" "$domain"
@@ -656,6 +683,10 @@ add_token() {
   info=$(py add "$tmp") || { rm -f "$tmp"; exit 1; }
   rm -f "$tmp"
   read -r name port ip <<<"$info"
+  if [[ $port == 0 ]]; then
+    ok "Foreign server '$name' ($ip) added."
+    return
+  fi
   if port_busy "$port" tcp; then
     rm -f "$ETC/servers/$name.json"
     die "TCP port $port is in use here. Reinstall the foreign side with --reverse-port."
@@ -783,7 +814,8 @@ cmd_reset() {
 
 cmd_ports() {
   echo "Open these for everyone:   $USER_PORTS"
-  if [[ -f $ETC/server.json ]]; then echo "For the tunnel:            443/tcp 443/udp 8443/tcp"
+  if is_single; then echo "For websites:              443/tcp"
+  elif [[ -f $ETC/server.json ]]; then echo "For the tunnel:            443/tcp 443/udp 8443/tcp"
   else
     echo "For websites:              443/tcp"
     echo "For the tunnel:            2087/tcp"
@@ -855,7 +887,7 @@ cmd_restore() {
 
 cmd_all() { # start | stop | restart
   local units="alirewa-users alirewa-panel"
-  if [[ -f $ETC/server.json || -n $(find $ETC/servers -name '*.json' 2>/dev/null) ]]; then units="$SERVICE $units"; fi
+  if has_tunnel; then units="$SERVICE $units"; fi
   # shellcheck disable=SC2086
   systemctl "$1" $units
   ok "$1: done"
@@ -916,14 +948,16 @@ cmd_menu() {
   echo "  Alirewa VPN $VERSION"
   echo
   echo "  Which server is this?"
-  echo "    1) Foreign  (Germany, ...)   install this one first"
-  echo "    2) Iran"
+  echo "    1) Foreign server, with an Iran server beside it   (install this one first)"
+  echo "    2) Iran server"
+  echo "    3) My only server, outside Iran"
   echo
-  read -rp "  1 or 2: " a
+  read -rp "  1, 2 or 3: " a
   case "$a" in
     1) cmd_foreign ;;
     2) cmd_iran ;;
-    *) die "Type 1 or 2." ;;
+    3) cmd_foreign --single ;;
+    *) die "Type 1, 2 or 3." ;;
   esac
 }
 
@@ -966,7 +1000,8 @@ cmd_test() {
 
 cmd_status() {
   local u
-  for u in $SERVICE alirewa-users alirewa-panel caddy; do
+  # shellcheck disable=SC2046
+  for u in $(! has_tunnel || echo $SERVICE) alirewa-users alirewa-panel caddy; do
     if systemctl is-active -q $u; then ok "$u running"; else warn "$u stopped"; fi
   done
   if [[ -d $ETC/servers && -n $(find $ETC/servers -name '*.json') ]]; then
@@ -1079,6 +1114,12 @@ main() {
       cmd_menu ;;
     foreign) need_files foreign "$@"; cmd_foreign "$@" ;;
     iran) need_files iran "$@"; cmd_iran "$@" ;;
+    single)
+      if [[ ${1:-} == on || ${1:-} == off ]]; then # used by the panel
+        [[ -f $ETC/server.json ]] || die "This command is for the foreign server."
+        py single "$1"; apply_config
+        [[ $1 == on ]] || { open_port 443/udp; open_port 8443/tcp; }
+      else need_files single "$@"; cmd_foreign --single "$@"; fi ;;
     update) need_files update; cmd_update ;;
     link) panel url ;;
     reset | password) cmd_reset "$@" ;;

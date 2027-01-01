@@ -5,7 +5,7 @@ os.environ["ALIREWA_ETC"] = tempfile.mkdtemp()
 sys.path.insert(0, root + "/panel")
 sys.dont_write_bytecode = True
 import panel as P
-role = sys.argv[1] if len(sys.argv) > 1 else "iran"
+role = sys.argv[1] if len(sys.argv) > 1 else "iran"  # or "foreign", or "single"
 key = lambda: base64.b64encode(os.urandom(32)).decode()
 P.xray_keys = lambda kind: (key(), key())
 P.apply_users = P.apply_caddy = P.collect_stats = P.probe = P.keep_relays = P.share = lambda: None
@@ -13,12 +13,14 @@ P.self_test = P.act_scan = lambda *a: time.sleep(1)
 P.run = lambda *a, **k: (0, "sample log line\n" * 5, "")
 P.job_state = lambda unit: ""
 P.start_job = lambda *a: None
-P.version = lambda: "0.3.0"
+P.version = lambda: "0.4.0"
+P.api = lambda *a, stdin=None: None
+P.APP = root
 P.SITES = P.ETC + "/sites"
 P.find_sni = lambda names=(): (names or ["www.digikala.com"])[0]
 P.require_dns = lambda d, cdn=None: False
 P.cli = lambda *a, stdin=None: "AT1." + "x" * 400
-P.foreign_file = lambda: {"name": "main"}
+P.foreign_file = lambda: {"name": "main", "single": single}
 P.ssl.PEM_cert_to_DER_cert = lambda s: b"x"
 open(P.ETC + "/users-cert.pem", "w").close()
 servers = [{"name": "main", "ip": "203.0.113.5"}]
@@ -43,6 +45,7 @@ def build(r, host):
                       "protocols": [{"from": P.my_id(), "key": x, "ms": None if x == "hysteria" and r == "iran" else 90} for x in P.entry()["on"]]}
 
 
+single, role = role == "single", role.replace("single", "foreign")
 other = "foreign" if role == "iran" else "iran"
 hosts = {"iran": "198.51.100.7", "foreign": "203.0.113.5"}
 build(other, hosts[other])
@@ -59,7 +62,20 @@ P.add_person("Ali", apply=False)
 P.state["people"][2]["on"] = False
 their_entry["wg_n"] = {p["id"]: p["wg_n"] for p in P.state["people"]}
 P.state["remotes"] = {their_id: their_entry}
-P.peers[their_id] = {"view": theirs, "at": time.time() + 10 ** 6, "watch": False}
+P.peers[their_id] = {"view": theirs, "at": time.time() + 10 ** 6, "watch": False, "devices": {}}
+soon = int(time.time()) + 10 ** 6  # never goes stale in the preview
+me, sara = P.state["people"][:2]
+P.online.update({me["id"]: {"5.120.33.0/24": [int(time.time()) - 5400, soon, "5.120.33.18"]},
+                 sara["id"]: {"2.144.9.0/24": [int(time.time()) - 900, soon, "2.144.9.77"], "37.98.4.0/24": [int(time.time()) - 400, soon, "37.98.4.20"],
+                              "91.99.10.0/24": [int(time.time()) - 60, soon, "91.99.10.5"]}})
+if single:
+    P.state["remotes"] = {}
+    P.peers.clear()
+if os.environ.get("ALIREWA_FETCH"):  # real versions from GitHub
+    import subprocess
+    P.tunnel_servers, keep, P.run = lambda: [], P.tunnel_servers, lambda cmd, **k: (lambda r: (r.returncode, r.stdout, r.stderr))(subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8"))
+    P.fetch_apps()
+    P.tunnel_servers, P.run = keep, lambda *a, **k: (0, "sample log line\n" * 5, "")
 P.state["password"] = {**P.hash_password("preview-only"), "user": "admin", "at": 1}
 P.state["base"] = "dev"
 P.save()

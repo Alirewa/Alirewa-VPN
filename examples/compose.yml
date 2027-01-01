@@ -1,7 +1,7 @@
 # Two small isolated sites. HTTPS and the domains are handled by the panel:
-# panel > دامنه > add your domain with port 3001 or 3002.
-# Replace a service with your own image or "build: ./site1".
-name: sites
+# Settings > My sites > Port, then enter your domain with port 3001 or 3002.
+# Replace a service with your own image, or with "build: ./company-site".
+name: alirewa-examples
 
 x-site: &site
   image: nginx:1.28-alpine
@@ -14,18 +14,18 @@ x-site: &site
     options: { max-size: "5m", max-file: "2" }
 
 services:
-  site1:
+  company-site:
     <<: *site
     ports: ["127.0.0.1:3001:80"]
-    volumes: ["./site1:/usr/share/nginx/html:ro"]
-    networks: [site1]
+    volumes: ["./company-site:/usr/share/nginx/html:ro"]
+    networks: [company-site]
 
-  site2:
+  blog:
     <<: *site
     ports: ["127.0.0.1:3002:80"]
-    volumes: ["./site2:/usr/share/nginx/html:ro"]
-    networks: [site2]
+    volumes: ["./blog:/usr/share/nginx/html:ro"]
+    networks: [blog]
 
 networks:
-  site1:
-  site2:
+  company-site:
+  blog:

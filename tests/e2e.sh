@@ -70,9 +70,9 @@ recovers() { # seconds until the auto path works again
 
 setup
 check "iran has no direct internet" not in_m iran curl -fsS -m 5 https://github.com -o /dev/null
-check "foreign install" in_m foreign bash /root/repo/install.sh foreign --iran-ip $I --public-ip $F
+check "foreign install" in_m foreign bash /root/repo/install.sh foreign --name main --iran-ip $I --public-ip $F
 TOKEN=$(in_m foreign $AT token)
-check "running the installer again only updates" in_m foreign bash /root/repo/install.sh foreign --iran-ip $I --public-ip $F
+check "running the installer again only updates" in_m foreign bash /root/repo/install.sh foreign --name main --iran-ip $I --public-ip $F
 check "the token survives a second install" test "$TOKEN" = "$(in_m foreign $AT token)"
 cp "$REPO/install.sh" /srv/iran/root/
 check "iran install without files fails cleanly" not in_m iran bash /root/install.sh iran --token "$TOKEN"
@@ -89,25 +89,6 @@ check "status reports an exit IP" in_m iran $AT status
 check "proxy is not exposed" not curl -s -m 3 -x socks5h://$I:2080 https://www.gstatic.com/generate_204
 check "private addresses are blocked" not in_m iran curl -fsS -m 5 -x socks5h://127.0.0.1:2080 http://10.9.1.1
 
-if [[ $PART == failover || $PART == all ]]; then
-echo "--- failover"
-cut -d $F -p tcp --dport 443
-check "reality cut: path is DOWN" path_state reality DOWN
-check "reality cut: auto recovers" recovers
-cut -d $F -p tcp --dport 8443
-check "+ xhttp cut: auto recovers" recovers
-cut -d $F -p udp --dport 443
-check "+ hysteria cut: auto recovers on reverse" recovers
-check "only reverse is left" path_state reverse OK
-cut -d $I -p tcp --dport 2087
-sleep 20
-check "all cut: no traffic (no leak)" not net
-heal
-check "healed: auto recovers" recovers
-fi
-
-if [[ $PART == panel || $PART == all ]]; then
-echo "--- panel"
 # a small API client that runs inside a machine
 for m in foreign iran; do
 cat >/srv/$m/root/api.sh <<'SH'
@@ -130,7 +111,28 @@ sys.exit(0 if ($1) else (print(json.dumps(d)[:900]) or 1))"; }
 api_is() { local m=$1 e=$2; api "$m" state | jq_ "$e"; }
 soon() { local _; for _ in $(seq 15); do if "$@" >/tmp/soon 2>&1; then return 0; fi; sleep 2; done; cat /tmp/soon; return 1; }
 all_ok() { in_m "$1" $AT test >/tmp/check; cat /tmp/check; grep -q OK /tmp/check && ! grep -qE ' (DOWN|FAIL)' /tmp/check; }
+slow() { local _; for _ in $(seq 50); do if "$@" >/tmp/soon 2>&1; then return 0; fi; sleep 2; done; cat /tmp/soon; return 1; }
 PW=family-pass-1
+
+if [[ $PART == failover || $PART == all ]]; then
+echo "--- failover"
+cut -d $F -p tcp --dport 443
+check "reality cut: path is DOWN" path_state reality DOWN
+check "reality cut: auto recovers" recovers
+cut -d $F -p tcp --dport 8443
+check "+ xhttp cut: auto recovers" recovers
+cut -d $F -p udp --dport 443
+check "+ hysteria cut: auto recovers on reverse" recovers
+check "only reverse is left" path_state reverse OK
+cut -d $I -p tcp --dport 2087
+sleep 20
+check "all cut: no traffic (no leak)" not net
+heal
+check "healed: auto recovers" recovers
+fi
+
+if [[ $PART == panel || $PART == all ]]; then
+echo "--- panel"
 
 check "panel needs a login" not api iran state
 check "wrong password refused" not api iran login admin nope
@@ -206,7 +208,7 @@ in_m iran python3 /root/client.py "$BID"
 in_m iran systemd-run -q --unit=user /opt/alirewa-tunnel/xray run -c /tmp/u.json
 use_it() { in_m iran curl -fsS -m 10 -x socks5h://127.0.0.1:2401 -o /dev/null https://www.gstatic.com/generate_204; }
 user_is() { api_is "$1" "[p['active'] for p in d['people'] if p['id'] == '$BID'] == [$2]"; }
-slow() { local _; for _ in $(seq 50); do if "$@" >/tmp/soon 2>&1; then return 0; fi; sleep 2; done; cat /tmp/soon; return 1; }
+patient() { slow "$@" || slow "$@"; } # a silent device gives its place up after about two minutes
 check "bad volume refused" not api iran people/edit "{\"id\":\"$BID\",\"gb\":\"x\"}"
 check "set 30 GB and 30 days" api iran people/edit "{\"id\":\"$BID\",\"gb\":\"30\",\"days\":\"30\"}"
 check "limits reach the other server" soon api_is foreign "[p['quota'] for p in d['people'] if p['id'] == '$BID'] == [30 * 10**9]"
@@ -222,6 +224,53 @@ check "active again on iran" slow user_is iran True
 check "no limit again" api iran people/edit "{\"id\":\"$BID\",\"gb\":\"\",\"days\":\"\"}"
 check "user connects again" slow use_it
 in_m iran systemctl stop user
+users_pid() { in_m iran systemctl show -p MainPID --value alirewa-users; }
+P1=$(users_pid)
+check "add one more person" api iran people/add '{"name":"live","gb":"5","days":"10","wait":"1","monthly":"1"}'
+check "nobody else was disconnected for it" test "$P1" = "$(users_pid)"
+check "days wait for the first connection" api_is iran "[(p['wait'], p['expires'], p['monthly']) for p in d['people'] if p['name'] == 'live'] == [(10, 0, True)]"
+
+echo "--- devices"
+# Three phones with three addresses on this machine. The third one comes in through the other server.
+cat >/srv/iran/root/phone.py <<'PY'
+import json, sys
+sys.path.insert(0, "/opt/alirewa-tunnel/panel"); sys.dont_write_bytecode = True
+import panel as P
+P.load()
+p = next(x for x in P.state["people"] if x["id"] == sys.argv[1])
+port, where, source = int(sys.argv[2]), sys.argv[3], sys.argv[4]
+e = dict(P.entries())[where]
+print(json.dumps({"inbounds": [{"listen": "127.0.0.1", "port": port, "protocol": "socks"}],
+                  "outbounds": [{"sendThrough": source, **P.client_outbound(sys.argv[5], p, e, e["host"])}]}))
+PY
+phone() { # number server protocol
+  ip addr add "10.9.1$1.1/32" dev lo 2>/dev/null || true
+  in_m iran python3 /root/phone.py "$BID" "241$1" "$2" "10.9.1$1.1" "$3" >"/tmp/phone$1.json"
+  /srv/foreign/opt/alirewa-tunnel/xray run -c "/tmp/phone$1.json" >/tmp/phone$1.log 2>&1 &
+  echo $! >"/tmp/phone$1.pid"
+  (while kill -0 "$(cat "/tmp/phone$1.pid")" 2>/dev/null; do rings "$1" || true; sleep 4; done) >/dev/null 2>&1 &
+}
+rings() { curl -fsS -m 6 -x "socks5h://127.0.0.1:241$1" -o /dev/null https://www.gstatic.com/generate_204; }
+seen_as() { api_is "$1" "sorted((x['ip'], x['ok']) for p in d['people'] if p['id'] == '$BID' for x in p['devices']) == $2"; }
+phone 1 iran shadowsocks; check "first phone connects" soon rings 1
+sleep 3
+phone 2 iran reality; check "second phone connects" soon rings 2
+check "both are listed with their address" soon seen_as iran "[('10.9.11.1', True), ('10.9.12.1', True)]"
+check "the foreign panel shows them too" soon seen_as foreign "[('10.9.11.1', True), ('10.9.12.1', True)]"
+phone 3 main hysteria
+check "third phone is over the limit on both panels" slow seen_as foreign "[('10.9.11.1', True), ('10.9.12.1', True), ('10.9.13.1', False)]"
+slow not rings 3 >/dev/null || true
+check "third phone is cut off" not rings 3
+check "first phone still works" rings 1
+check "second phone still works" rings 2
+check "allow three devices" api iran people/edit "{\"id\":\"$BID\",\"devices\":\"3\"}"
+check "third phone is back" slow rings 3
+check "back to two devices" api iran people/edit "{\"id\":\"$BID\",\"devices\":\"2\"}"
+slow not rings 3 >/dev/null || true
+check "cut off again" not rings 3
+kill "$(cat /tmp/phone1.pid)"
+check "a place gets free when the first phone leaves" patient rings 3
+kill "$(cat /tmp/phone2.pid)" "$(cat /tmp/phone3.pid)"
 
 echo "--- tunnel cut: each panel keeps working alone"
 cut -i ve-iran -o ve-foreign; cut -i ve-foreign -o ve-iran
@@ -247,6 +296,15 @@ z = zipfile.ZipFile(\"s.zip\", \"w\"); z.writestr(\"my/index.html\", \"hello-zip
   ! up 0 zip.test && ! up 1 example.com && up 1 zip.test && up 1 zip.test || exit 1
   D=/var/lib/alirewa-sites; find $D; test ! -e $D/evil && test ! -e /var/lib/evil && test -f $D/zip.test/a/b.txt &&
   grep -q "root \* $D/zip.test" /etc/caddy/Caddyfile && runuser -u caddy -- cat $D/zip.test/index.html | grep -q hello-zip'
+check "showcase site" in_m iran bash -c '
+  echo "10.9.2.2 show.test" >>/etc/hosts
+  ! /root/api.sh sites/add "{\"kind\":\"showcase\",\"domain\":\"show.test\",\"contact\":\"javascript:1\"}" >/dev/null || exit 1
+  /root/api.sh sites/add "{\"kind\":\"showcase\",\"domain\":\"show.test\",\"name\":\"Nama <b>\",\"contact\":\"a@b.ir\"}" >/dev/null || exit 1
+  D=/var/lib/alirewa-sites/show.test; grep -q "Nama &lt;b&gt;" $D/index.html && grep -q "mailto:a@b.ir" $D/index.html && ! grep -rq "{{" $D --include=*.html &&
+  grep -q "show.test {" /etc/caddy/Caddyfile && runuser -u caddy -- cat $D/vazirmatn.woff2 >/dev/null'
+check "app downloads are read from GitHub" in_m iran bash -c 'for _ in $(seq 30); do test -s /etc/alirewa-tunnel/apps.json && break; sleep 2; done
+  /root/api.sh state | grep -oE "github.com/2dust/v2rayNG/releases/download/[^\"]+universal.apk"'
+check "app icon" in_m iran bash -c 'curl -kfsSI -X GET "$(Alirewa link | cut -d/ -f1-3)/assets/v2rayng.png" | grep -qi image/png'
 check "remove a site" in_m iran bash -c '/root/api.sh sites/delete "{\"domain\":\"zip.test\"}" >/dev/null && test ! -e /var/lib/alirewa-sites/zip.test'
 check "logs in the panel" bash -c "$(declare -f in_m api); api iran logs | grep -q xray"
 check "backup and restore in the panel" in_m iran bash -c 'U=$(Alirewa link); cd /tmp
@@ -266,10 +324,11 @@ import json
 d = json.load(open("panel.json")); d["domain"] = "vpn.test"; json.dump(d, open("panel.json", "w"))
 json.dump({"inbounds": [{"listen": "127.0.0.1", "port": 2400, "protocol": "socks"}], "outbounds": [{"protocol": "vless",
   "settings": {"address": "127.0.0.1", "port": 2094, "id": d["testers"][0]["uuid"], "encryption": "none"},
-  "streamSettings": {"network": "ws", "wsSettings": {"path": d["keys"]["ws_path"]}}}]}, open("/tmp/ws.json", "w"))
+  "streamSettings": {"network": "ws", "wsSettings": {"path": d["keys"]["ws_path"], "headers": {"X-Forwarded-For": "10.9.14.1"}}}}]}, open("/tmp/ws.json", "w"))
 PY
   python3 -I /opt/alirewa-tunnel/panel/panel.py apply; systemd-run -q --unit=ws /opt/alirewa-tunnel/xray run -c /tmp/ws.json; sleep 3
-  curl -fsS -m 10 -x socks5h://127.0.0.1:2400 -o /dev/null https://www.gstatic.com/generate_204; rc=$?
+  curl -fsS -m 10 -x socks5h://127.0.0.1:2400 -o /dev/null https://www.gstatic.com/generate_204 &&
+  /opt/alirewa-tunnel/xray api statsonlineiplist --server=127.0.0.1:2093 -all | tee /dev/stderr | grep -q 10.9.14.1; rc=$?
   systemctl stop ws; cp /root/p.bak panel.json; python3 -I /opt/alirewa-tunnel/panel/panel.py apply; systemctl start alirewa-panel; exit $rc'
 check "numbered menu opens" bash -c "$(declare -f in_m); printf '1\n8\n0\n' | in_m iran script -qec Alirewa /dev/null >/tmp/menu; cat /tmp/menu; grep -q '9) Update' /tmp/menu && grep -q 'BBR' /tmp/menu && grep -q 'exit IP' /tmp/menu"
 check "backup" in_m iran $AT backup
@@ -320,6 +379,16 @@ check "add a second server" in_m iran $AT add "$T2"
 sleep 3
 check "second server path works" bash -c "$(declare -f in_m); in_m iran $AT test tunnel | grep 't-backup-reality ' | grep -q OK"
 check "remove the second server" in_m iran $AT remove backup
+T3=$(python3 - "$TOKEN" <<'PY'
+import base64, json, sys
+b = sys.argv[1][4:]
+d = json.loads(base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)))
+d["name"] = "third"
+print("AT1." + base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("="))
+PY
+)
+check "a server with the same reverse port joins with three paths" bash -c "$(declare -f in_m); in_m iran $AT add '$T3' && test \$(in_m iran $AT paths | grep -c t-third-) = 3 && test \$(in_m iran $AT paths | grep -c t-main-) = 4"
+check "remove the third server" in_m iran $AT remove third
 check "first server still works" recovers
 check "100 MB download" in_m iran curl -fsS -m 60 -x socks5h://127.0.0.1:2080 -o /dev/null "http://cachefly.cachefly.net/100mb.test"
 check "service memory under 300 MB" bash -c "
@@ -331,6 +400,24 @@ in_m iran systemctl show -p MemoryCurrent alirewa-tunnel
 check "works after the update" recovers
 check "uninstall iran" in_m iran $AT uninstall --yes
 check "nothing left behind" in_m iran sh -c '! ls -d /opt/alirewa-tunnel /etc/alirewa-tunnel 2>/dev/null | grep .'
+
+echo "--- a single server"
+check "uninstall foreign" in_m foreign $AT uninstall --yes
+check "install as the only server" in_m foreign bash /root/repo/install.sh single --public-ip $F
+check "no tunnel is running" not in_m foreign systemctl is-active alirewa-tunnel
+check "set a login" in_m foreign $AT reset boss $PW
+check "login" api foreign login boss $PW
+check "every protocol connects" all_ok foreign
+check "the panel knows it is alone" api_is foreign "len(S) == 1 and d['servers'][0]['single'] and names == ['me']"
+check "a website on port 443" in_m foreign bash -c 'echo "10.9.1.2 only.test" >>/etc/hosts
+  /root/api.sh sites/add "{\"kind\":\"showcase\",\"domain\":\"only.test\"}" >/dev/null && sleep 2 && ss -Hltn "sport = :443" | grep -q .'
+check "tunnel refused while the site uses 443" not api foreign tunnel/open '{}'
+check "remove the site" api foreign sites/delete '{"domain":"only.test"}'
+check "turn the tunnel on later" api foreign tunnel/open '{}'
+check "there is a token for an Iran server" bash -c "$(declare -f in_m); in_m foreign $AT token | grep -q ^AT1"
+check "update keeps it" in_m foreign bash /root/repo/install.sh
+check "me is still there" bash -c "$(declare -f in_m api); api foreign login boss $PW >/dev/null; api foreign state | grep -q '\"me\"'"
+check "no panel crashes" not bash -c "$(declare -f in_m); in_m foreign journalctl -u alirewa-panel --no-pager | grep -A8 -E 'Traceback|Error'"
 fi
 
 if ((fails)); then

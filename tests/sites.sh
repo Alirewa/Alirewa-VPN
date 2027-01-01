@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Starts the two sites with Docker and checks that they answer and are isolated.
 set -euo pipefail
-cd "$(dirname "$0")/../sites"
+cd "$(dirname "$0")/../examples"
 trap 'docker compose down -v >/dev/null 2>&1' EXIT
 docker compose up -d --quiet-pull
 for _ in $(seq 20); do curl -fsS http://127.0.0.1:3002/ &>/dev/null && break; sleep 1; done
-curl -fsS http://127.0.0.1:3001/ | grep -q site1
-curl -fsS http://127.0.0.1:3002/ | grep -q site2
-! docker compose exec -T site1 wget -q -T 3 -O- http://site2/ 2>/dev/null
+curl -fsS http://127.0.0.1:3001/ | grep -q company-site
+curl -fsS http://127.0.0.1:3002/ | grep -q blog
+! docker compose exec -T company-site wget -q -T 3 -O- http://blog/ 2>/dev/null
 docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
 # the same thing the panel does for a site with an image
 sudo bash ../install.sh site-run 3005 nginx:1.28-alpine 80

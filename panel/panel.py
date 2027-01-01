@@ -49,6 +49,10 @@ DOMAIN_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a
 
 USER_RE = re.compile(r"[A-Za-z0-9_.-]{3,32}")
 
+# Limits of one person. 0 = none. wait: days that start with the first connection.
+# period: the usage starts from zero again every so many days, counted from cycle.
+PLAN = {"quota": 0, "expires": 0, "start": 0, "devices": 2, "wait": 0, "period": 0, "cycle": 0}
+
 lock = threading.RLock()
 state = {}
 live = {"paths": [], "exit_ip": "", "checked": 0, "cert": None, "linked": None, "closed": [],
@@ -100,6 +104,9 @@ def load():
     with open(STATE, encoding="utf-8") as f:
         state.clear()
         state.update(json.load(f))
+    for p in state["people"] + state["testers"]:  # fields that older versions did not have
+        for k, v in PLAN.items():
+            p.setdefault(k, v)
 
 
 def hash_password(pw, salt=None):
@@ -180,14 +187,18 @@ def free_wg():
 
 
 def limits(b):
-    """Volume in GB and days from now, as typed. Empty or 0 means no limit."""
+    """Volume in GB, days from now and devices, as typed. Empty or 0 means no limit."""
     try:
-        gb, days = float(b.get("gb") or 0), int(b.get("days") or 0)
+        gb, days, devices = float(b.get("gb") or 0), int(b.get("days") or 0), int(b.get("devices", 2) or 0)
     except (TypeError, ValueError):
-        gb = days = -1
-    if not (0 <= gb <= 100000 and 0 <= days <= 3650):
-        raise Fail("حجم و روز رو با عدد بنویس. اگه خالی بذاری نامحدود می‌شه.", "Volume and days must be numbers. Empty means unlimited.")
-    return {"quota": round(gb * 10 ** 9), "expires": int(time.time()) + days * 86400 if days else 0}
+        gb = days = devices = -1
+    if not (0 <= gb <= 100000 and 0 <= days <= 3650 and 0 <= devices <= 100):
+        raise Fail("حجم، روز و تعداد دستگاه رو با عدد بنویس. اگه خالی بذاری نامحدود می‌شه.",
+                   "Data, days and devices must be numbers. Empty means unlimited.")
+    later, monthly = bool(days and b.get("wait")), bool(gb and b.get("monthly"))
+    return {"quota": round(gb * 10 ** 9), "expires": int(time.time()) + days * 86400 if days and not later else 0,
+            "wait": days if later else 0, "devices": devices,
+            "period": 30 if monthly else 0, "cycle": int(time.time()) if monthly else 0}
 
 
 def add_person(name, apply=True, **more):
@@ -218,7 +229,7 @@ def new_person(name, wg_n):
         "uuid": f"{h[:8]}-{h[8:12]}-4{h[13:16]}-a{h[17:20]}-{h[20:]}",
         "ss": base64.b64encode(os.urandom(16)).decode(),
         "wg_priv": priv, "wg_pub": pub, "wg_n": wg_n, "on": True, "at": now_ms(),
-        "quota": 0, "expires": 0, "start": 0, "other": {},
+        **PLAN, "other": {},
         "up": 0, "down": 0, "seen": 0}
 
 
@@ -305,8 +316,12 @@ def entries():
 def all_links(p):
     """[(server id, [(protocol, text)])]"""
     found = entries()
-    return [(key, links(p, e, "" if len(found) == 1 else "Iran" if key == "iran" else "Direct"))
-            for key, e in found]
+    return [(key, links(p, e, "" if len(found) == 1 else place(key, found))) for key, e in found]
+
+
+def place(key, found):
+    """Short name of a server inside links. Names must differ when there are many foreign servers."""
+    return "Iran" if key == "iran" else "Direct" if sum(k != "iran" for k, _ in found) == 1 else "Direct " + key
 
 
 def link_text(p, where, proto):
@@ -336,7 +351,9 @@ def users_config():
         add("ws", listen="127.0.0.1", port=WS, protocol="vless",
             settings={"decryption": "none", "users": [
                 {"id": p["uuid"], "email": p["id"]} for p in people]},
-            streamSettings={"network": "ws", "wsSettings": {"path": k["ws_path"]}})
+            streamSettings={"network": "ws", "wsSettings": {"path": k["ws_path"]},
+                            # Caddy, the only one who can reach this port, sends the real address
+                            "sockopt": {"trustedXForwardedFor": ["X-Forwarded-For"]}})
     if people and enabled("hysteria"):
         add("hysteria", port=PROTOCOLS["hysteria"][0], protocol="hysteria",
             settings={"version": 2, "users": [{"auth": p["uuid"], "email": p["id"]} for p in people]},
@@ -360,23 +377,34 @@ def users_config():
         out = {"tag": "out", "protocol": "freedom"}
     return {
         "log": {"loglevel": "warning", "access": "none"},
-        "stats": {}, "api": {"tag": "api", "listen": f"127.0.0.1:{API}", "services": ["StatsService"]},
+        "stats": {}, "api": {"tag": "api", "listen": f"127.0.0.1:{API}", "services": [
+            "StatsService", "HandlerService", "RoutingService"]},
         "policy": {"levels": {"0": {"handshake": 8, "connIdle": 600,
-                                    "statsUserUplink": True, "statsUserDownlink": True}}},
+                                    "statsUserUplink": True, "statsUserDownlink": True,
+                                    "statsUserOnline": True}}},
         "inbounds": inb,
         "outbounds": [out, {"tag": "block", "protocol": "freedom", "settings": {
             "firewall": [{"action": "block", "delay": 0, "logLevel": "none"}]}}],
-        "routing": {"domainStrategy": "AsIs", "rules": [
-            {"ip": ["geoip:private"], "outboundTag": "block"},
-            {"domain": ["domain:alirewa.internal"], "outboundTag": "block"},
-            {"port": "25", "outboundTag": "block"}]},
+        "routing": routing(),
     }
+
+
+def routing():
+    """Who is cut off comes first: this also stops connections that were opened before."""
+    off = [p["id"] for p in state["people"] if not allowed(p)] + sorted(state["gone"])[-500:]
+    return {"domainStrategy": "AsIs", "rules": [
+        *([{"user": off, "outboundTag": "block"}] if off else []),
+        *({"user": [pid], "sourceIP": nets, "outboundTag": "block"} for pid, nets in sorted(extra_devices().items())),
+        {"ip": ["geoip:private"], "outboundTag": "block"},
+        {"domain": ["domain:alirewa.internal"], "outboundTag": "block"},
+        {"port": "25", "outboundTag": "block"}]}
 
 
 def caddy_config():
     port, up = state["port"], f"127.0.0.1:{PANEL}"
-    body = ["\t@ws path " + state["keys"]["ws_path"],
-            f"\treverse_proxy @ws 127.0.0.1:{WS}", f"\treverse_proxy {up}"]
+    source = "{header.CF-Connecting-IP}" if state["cdn"] else "{remote_host}"
+    body = ["\t@ws path " + state["keys"]["ws_path"], f"\treverse_proxy @ws 127.0.0.1:{WS} {{",
+            f"\t\theader_up X-Forwarded-For {source}", "\t}", f"\treverse_proxy {up}"]
     host = state["host"]
     addr = f"[{host}]" if ":" in host else host
     out = ["# Written by the Alirewa panel. Manual changes are lost.",
@@ -386,24 +414,69 @@ def caddy_config():
     if state["domain"]:
         out += ["", f"https://{state['domain']}:{port} {{", *acme, *body, "}"]
     for s in state["sites"]:
-        serve = ([f"\troot * {SITES}/{s['domain']}", "\tfile_server"] if s["kind"] == "files"
+        serve = ([f"\troot * {SITES}/{s['domain']}", "\tfile_server"] if s["kind"] in ("files", "showcase")
                  else [f"\treverse_proxy 127.0.0.1:{s['port']}"])
+        if s["kind"] == "showcase":
+            serve += ["\thandle_errors {", "\t\trewrite * /404.html", "\t\tfile_server", "\t}"]
         out += ["", f"{s['domain']} {{", "\tencode gzip", *serve, "}"]
     return "\n".join(out) + "\n"
 
 
+def api(*args, stdin=None):
+    """One command to the running Xray. Its exit code is 0 even when a user was refused, so read the text."""
+    code, out, _ = run([APP + "/xray", "api", args[0], f"--server=127.0.0.1:{API}", *args[1:]], stdin=stdin, timeout=15)
+    return None if code else out
+
+
+def split_users(conf):
+    """({inbound: {person: entry}}, everything else), to see what really changed."""
+    conf, users = json.loads(json.dumps(conf)), {}
+    for x in conf["inbounds"]:
+        users[x["tag"]] = {u["email"]: u for u in x["settings"].pop("peers" if x["tag"] == "wireguard" else "users")}
+    conf.pop("routing")
+    return users, conf
+
+
+def change_live(new):
+    """Add and remove people without a restart, so nobody else loses the connection. False: restart needed."""
+    try:
+        with open(ETC + "/users.json") as f:
+            old = json.load(f)
+        (was, rest), (now, rest2) = split_users(old), split_users(new)
+    except (OSError, ValueError, KeyError):
+        return False
+    if rest != rest2 or run(["systemctl", "is-active", "-q", "alirewa-users"])[0]:
+        return False
+    for x in new["inbounds"]:
+        tag = x["tag"]
+        out = [u for u in was[tag] if was[tag][u] != now[tag].get(u)]
+        add = [v for u, v in now[tag].items() if was[tag].get(u) != v]
+        if tag == "wireguard":  # Xray can only replace this one as a whole. Devices reconnect by themselves.
+            if (out or add) and (api("rmi", tag) is None or api("adi", "stdin:", stdin=json.dumps({"inbounds": [x]})) is None):
+                return False
+            continue
+        if out and f"Removed {len(out)} user" not in (api("rmu", "-tag=" + tag, *out) or ""):
+            return False
+        if add and f"Added {len(add)} user" not in (api("adu", "stdin:", stdin=json.dumps(
+                {"inbounds": [{**x, "settings": {**x["settings"], "users": add}}]})) or ""):
+            return False
+    return api("adrules", "stdin:", stdin=json.dumps({"routing": new["routing"]})) is not None
+
+
 def apply_users():
-    new = ETC + "/users.new.json"
-    write_file(new, json.dumps(users_config(), indent=1), 0o640)
+    new, conf = ETC + "/users.new.json", users_config()
+    write_file(new, json.dumps(conf, indent=1), 0o640)
     shutil.chown(new, "root", "alirewa-tunnel")
     code, out, err = run([APP + "/xray", "run", "-test", "-c", new])
     if code:
         os.unlink(new)
         sys.stderr.write((out + err)[-1500:] + "\n")
         raise Fail("این تغییر اعمال نشد و تنظیم قبلی سر جاشه.", "The change was refused. The previous settings stay active.")
+    done = change_live(conf)
     os.replace(new, ETC + "/users.json")
-    if run(["systemctl", "restart", "alirewa-users"])[0]:
+    if not done and run(["systemctl", "restart", "alirewa-users"])[0]:
         raise Fail("سرویس اتصال کاربرها روشن نشد.", "The connection service did not start.")
+    live["routing"] = conf["routing"]
     state["active"] = [p["id"] for p in everyone()]
 
 
@@ -460,8 +533,99 @@ def collect_stats():
             p = by_id[part[1]]
             p["up" if part[3] == "uplink" else "down"] += val
             p["seen"] = now
+            if p["wait"]:  # first connection: the days start now
+                p.update(expires=now + p["wait"] * 86400, wait=0, at=now_ms())
             changed = True
         return changed
+
+
+# ---------------------------------------------------------------- devices
+#
+# Xray reports the addresses each person connects from. One address counts as one device:
+# a phone that moves between antennas keeps its /24 network, so that is what gets compared.
+# A device counts while it opened something in the last FRESH seconds. The first ones keep
+# their place, later ones are blocked until a place is free. Nothing is written to disk.
+
+FRESH = 90
+online = {}  # person -> {network: [first seen, last seen, address]}
+
+
+def network(ip):
+    a = ipaddress.ip_address(ip.strip("[]"))
+    a = getattr(a, "ipv4_mapped", None) or a
+    if str(a).startswith(WG_NET):
+        return f"{a}/32"  # inside WireGuard every person has one fixed address
+    return str(ipaddress.ip_network(f"{a}/{24 if a.version == 4 else 64}", strict=False))
+
+
+def collect_online():
+    out = api("statsonlineiplist", "-all")
+    if out is None:
+        return
+    now, ids = int(time.time()), {p["id"] for p in state["people"]}
+    fresh = {}
+    for u in json.loads(out or "{}").get("users") or []:
+        if u.get("email") not in ids:
+            continue
+        mine = fresh.setdefault(u["email"], {})
+        for x in u.get("ips") or []:
+            last = int(x.get("last_seen") or x.get("lastSeen") or 0)
+            try:
+                net = network(x["ip"])
+            except ValueError:
+                continue
+            if last > now - FRESH:
+                first = online.get(u["email"], {}).get(net, [last])[0]
+                mine[net] = [first, max(last, mine.get(net, [0, 0])[1]), x["ip"].strip("[]")]
+    with lock:
+        online.clear()
+        online.update({k: v for k, v in fresh.items() if v})
+
+
+def all_devices(skip=None):
+    """{person: {network: [first, last, address, server]}} over every server that answers."""
+    now, out = time.time(), {}
+    lists = [(my_id(), online)] + [(k, x["devices"]) for k, x in peers.items() if k != skip and now - x["at"] < 75]
+    for key, people in lists:
+        for pid, nets in people.items():
+            mine = out.setdefault(pid, {})
+            for net, (first, last, ip, *where) in nets.items():
+                if last > now - FRESH - 30:
+                    old = mine.get(net)
+                    mine[net] = [min(first, old[0]), max(last, old[1]), ip, old[3]] if old else [first, last, ip, *(where or [key])]
+    return out
+
+
+def device_list(p, found):
+    """In order of arrival: (network, data, has a place)."""
+    nets = sorted(found.get(p["id"], {}).items(), key=lambda x: (x[1][0], x[0]))
+    return [(net, d, not p["devices"] or i < p["devices"]) for i, (net, d) in enumerate(nets)]
+
+
+def extra_devices():
+    found = all_devices()
+    out = {p["id"]: [net for net, _, ok in device_list(p, found) if not ok] for p in state["people"] if allowed(p)}
+    return {k: sorted(v) for k, v in out.items() if v}
+
+
+def watch_devices():
+    collect_online()
+    with lock:
+        want = routing()
+        old = live.get("routing")
+        if want == old:
+            return
+        if api("adrules", "stdin:", stdin=json.dumps({"routing": want})) is None:
+            return
+        live["routing"] = want
+        known = {json.dumps(x) for x in (old or {"rules": []})["rules"]}
+        found = all_devices()
+    for rule in want["rules"]:  # close what the newly blocked device already has open
+        if "sourceIP" in rule and json.dumps(rule) not in known:
+            for net in rule["sourceIP"]:
+                ip = found.get(rule["user"][0], {}).get(net, [0, 0, ""])[2]
+                if ip and not ip.startswith(WG_NET):
+                    run(["ss", "-K", "dst", ip, "( sport = :2053 or sport = :2054 or sport = :2096 )"])
 
 
 def tunnel_servers():
@@ -533,6 +697,13 @@ def linked():
 def enforce():
     """Cut off or let back in whoever crossed a limit since the last look."""
     with lock:
+        for p in state["people"]:
+            if p["period"] and time.time() >= p["cycle"] + p["period"] * 86400:
+                p["start"] += used(p)
+                while time.time() >= p["cycle"] + p["period"] * 86400:
+                    p["cycle"] += p["period"] * 86400
+                p["at"] = now_ms()
+                save()
         if [p["id"] for p in everyone()] != state.get("active"):
             commit()
 
@@ -548,7 +719,7 @@ peers = {}    # server id -> {"view", "at", "watch"}
 jobs = []     # foreign side: actions waiting for the Iran panel
 answers = {}  # job id -> (code, data)
 outbox = {}   # Iran side: results to report, per foreign server
-NUMBERS = ("at", "quota", "expires", "start")  # shared whole numbers, next to FIELDS
+NUMBERS = ("at", *PLAN)  # shared whole numbers, next to FIELDS
 bell = threading.Condition()
 relays = {}
 watched = 0   # last time somebody had this panel open
@@ -561,19 +732,23 @@ def ring():
         bell.notify_all()
 
 
-def message():
+def message(to=None):
     with lock:
+        # a foreign server hears about the other foreign servers only from here
+        others = {k: {i: u["up"] + u["down"] for i, u in x["view"]["usage"].items()} for k, x in peers.items() if k != to}
         people = state["people"] + (state["testers"][:1] if state["role"] == "iran" else [])
         return {"people": [{k: p[k] for k in (*FIELDS, *NUMBERS, "on")} for p in people],
                 "gone": state["gone"], "password": state["password"], "entry": entry(), "view": view(),
-                "watch": time.time() - watched < 40}
+                "others": others, "devices": all_devices(skip=to), "watch": time.time() - watched < 40}
 
 
 def merge(msg, sender):
     """Take over whatever changed more recently on the other server."""
     for p in msg["people"][:250]:
+        for k, v in PLAN.items():
+            p.setdefault(k, v)
         if not all(re.fullmatch(rx, str(p[k])) for k, rx in FIELDS.items()) \
-                or any(type(p[k]) is not int for k in NUMBERS):
+                or any(type(p[k]) is not int or not 0 <= p[k] < 2 ** 53 for k in NUMBERS):
             raise ValueError("bad person")
     with lock:
         mine, changed = {p["id"]: p for p in state["people"] + state["testers"]}, False
@@ -601,12 +776,22 @@ def merge(msg, sender):
             u = msg["view"]["usage"].get(p["id"])
             if u:
                 p["other"][sender] = int(u["up"]) + int(u["down"])
+            for name, usage in list(msg.get("others", {}).items())[:50]:
+                if p["id"] in usage and name != my_id():
+                    p["other"][str(name)[:20]] = int(usage[p["id"]])
         if changed:
             commit()
         if state["remotes"].get(sender) != msg["entry"]:
             state["remotes"][sender] = msg["entry"]
             save()
-        peers[sender] = {"view": msg["view"], "at": time.time(), "watch": bool(msg["watch"])}
+        peers[sender] = {"view": msg["view"], "at": time.time(), "watch": bool(msg["watch"]),
+                         "devices": clean_devices(msg.get("devices", {}))}
+
+
+def clean_devices(data):
+    """Another server's report, checked: these values end up in routing rules."""
+    return {str(pid): {str(ipaddress.ip_network(net)): [int(x[0]), int(x[1]), str(ipaddress.ip_address(x[2])), str(x[3])[:20]]
+                       for net, x in list(nets.items())[:20]} for pid, nets in list(data.items())[:250]}
 
 
 def ask(server, what, body, limit):
@@ -627,7 +812,7 @@ def talk(server, wait):
     results = outbox.pop(name, [])
     reply = None
     try:
-        reply = ask(server, "sync", {**message(), "wait": wait, "results": results}, wait + 12)
+        reply = ask(server, "sync", {**message(name), "wait": wait, "results": results}, wait + 12)
     finally:
         if reply is None and results:
             outbox[name] = results + outbox.get(name, [])
@@ -694,7 +879,7 @@ def answer_sync(msg):
         if not jobs and wait > 0:
             bell.wait(wait)
         todo, jobs[:] = jobs[:], []
-    return {**message(), "jobs": todo}
+    return {**message("iran"), "jobs": todo}
 
 
 def learn_iran(host):
@@ -832,12 +1017,22 @@ def check_cert():
         live["cert"] = False
 
 
+def watch_loop():
+    while True:
+        try:
+            watch_devices()
+        except Exception as e:  # the loop must survive any single failure
+            sys.stderr.write(f"watch_devices: {e!r}\n")
+        time.sleep(10)
+
+
 def monitor():
     n = 0
     while True:
         # every: number of 30-second ticks between runs
         for job, every, first in ((collect_stats, 1, 0), (enforce, 1, 0), (check_cert, 2, 0), (probe, 2, 0),
-                                  (keep_relays, 1, 0), (self_test, 720, 2)):
+                                  (keep_relays, 1, 0), (self_test, 720, 2),
+                                  (fetch_apps, 20, 1)):
             if n % every == first:
                 try:
                     if job() and job is collect_stats:
@@ -890,6 +1085,11 @@ def tunnel_mode():
         return "auto"
 
 
+def single():
+    """A foreign server that was installed to work alone: no tunnel, so port 443 is free for a website."""
+    return state["role"] == "foreign" and bool(foreign_file().get("single"))
+
+
 def public_url():
     host = state["domain"] if state["domain"] and live["cert"] else state["host"]
     return f"https://{host}:{state['port']}"
@@ -924,7 +1124,7 @@ def start_job(unit, *cmd):
 
 
 def site_state(s):
-    if s["kind"] == "files":
+    if s["kind"] in ("files", "showcase"):
         return "ready"
     try:
         with socket.create_connection(("127.0.0.1", s["port"]), timeout=1):
@@ -940,13 +1140,13 @@ def view():
         "id": my_id(), "role": state["role"], "host": state["host"], "panel": f"{public_url()}/{state['base']}/",
         "pages": f"{public_url()}/u/", "domain": state["domain"], "cdn": state["cdn"], "clean": state["clean"],
         "cert": live["cert"], "sni": state["keys"]["sni"], "sites": [{**s, "state": site_state(s)} for s in state["sites"]],
-        "version": version(), "job": job_state("alirewa-job"), "machine": machine(),
+        "version": version(), "single": single(), "job": job_state("alirewa-job"), "machine": machine(),
         "tunnel": {"mode": tunnel_mode(), "paths": live["paths"], "exit_ip": live["exit_ip"],
                    "checked": live["checked"], "linked": live["linked"], "exit": state["exit"],
                    "servers": [{"name": s["name"], "ip": s["ip"]} for s in tunnel_servers()]},
         "test": live["test"], "scan": live["scan"], "closed": live["closed"],
         "protocols": {k: {"on": state["protocols"][k], "ready": enabled(k)} for k in PROTOCOLS},
-        "usage": {p["id"]: {"up": p["up"], "down": p["down"], "seen": p["seen"], "online": p["seen"] > now - 75}
+        "usage": {p["id"]: {"up": p["up"], "down": p["down"], "seen": p["seen"], "online": p["seen"] > now - 75 or bool(online.get(p["id"]))}
                   for p in state["people"]},
     }
 
@@ -965,10 +1165,15 @@ def overview():
             servers.append({"id": key, "role": "iran" if key == "iran" else "foreign",
                             "host": state["remotes"][key]["host"], "online": False, "age": None})
     servers.sort(key=lambda s: (s["role"] != "iran", s["id"]))
+    found = all_devices()
     return {"me": my_id(), "user": state["password"]["user"], "servers": servers, "ports": {k: {"port": p, "net": n} for k, (p, n) in PROTOCOLS.items()},
-            "apps": {k: [a[:2] for a in v] for k, v in APPS.items()},
+            "apps": {k: [{"name": a["name"], "icon": a["icon"], **app_links(a)} for a in v] for k, v in APPS.items()},
             "people": [{"id": p["id"], "name": p["name"], "on": p["on"], "token": p["token"],
                         "used": used(p), "quota": p["quota"], "expires": p["expires"], "active": allowed(p),
+                        "limit": p["devices"], "wait": p["wait"], "monthly": bool(p["period"]),
+                        "renew": p["cycle"] + p["period"] * 86400 if p["period"] else 0,
+                        "devices": [{"ip": "WireGuard" if d[2].startswith(WG_NET) else d[2], "since": d[0], "from": d[3], "ok": ok}
+                                    for _, d, ok in device_list(p, found)],
                         "groups": [{"from": k, "links": [{"key": x, "text": t} for x, t in found]}
                                    for k, found in all_links(p)]} for p in state["people"]]}
 
@@ -1029,12 +1234,16 @@ def act_people_toggle(b):
 
 
 def act_people_edit(b):
-    """New volume and days, counted from now. reset=1 also starts the usage from zero."""
+    """New limits, days counted from now. reset=1 only starts the usage from zero."""
     p = person(b.get("id"))
+    b = {"devices": p["devices"], **b}
     if b.get("reset"):
         p["start"] += used(p)
     else:
-        p.update(limits(b))
+        new = limits(b)
+        if new["period"] and p["period"]:
+            new["cycle"] = p["cycle"]  # keep the day on which the month starts
+        p.update(new)
     p["at"] = now_ms()
     commit()
     share()
@@ -1100,7 +1309,7 @@ def act_sni(b):
 
 def new_site(domain):
     """Checks a domain for a new site on this server."""
-    if state["role"] != "iran":
+    if state["role"] != "iran" and not single():
         raise Fail("روی سرور خارج، پورت ۴۴۳ دست تانله. سایت رو روی سرور ایران بذار.",
                    "Port 443 on the foreign server belongs to the tunnel. Put sites on the Iran server.")
     d = clean_domain(domain)
@@ -1120,9 +1329,46 @@ def port_number(value, low, fa, en):
     return port
 
 
+def showcase_files(domain, name, contact):
+    """The built-in portfolio site, with its own name and contact."""
+    folder = f"{SITES}/{domain}"
+    os.makedirs(SITES, 0o755, exist_ok=True)
+    shutil.rmtree(folder, ignore_errors=True)
+    shutil.copytree(APP + "/showcase", folder)
+    for f in ("vazirmatn.woff2", "vazirmatn-OFL.txt"):
+        shutil.copy(f"{WEB}/{f}", folder)
+    link = (f"mailto:{contact}" if "@" in contact[1:] else f"https://instagram.com/{contact[1:]}" if contact.startswith("@")
+            else "tel:" + re.sub(r"[^\d+]", "", contact))
+    values = {"name": html.escape(name), "domain": domain, "contact": html.escape(contact), "contactlink": html.escape(link, True),
+              "nocontact": "" if contact else "hidden", "look": str(int(hashlib.sha256(domain.encode()).hexdigest(), 16) % 4)}
+    for root, dirs, files in os.walk(folder):
+        os.chmod(root, 0o755)
+        for f in files:
+            path = os.path.join(root, f)
+            if f.endswith(".html"):
+                with open(path, encoding="utf-8") as h:
+                    text = h.read()
+                with open(path, "w", encoding="utf-8") as h:
+                    h.write(re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], text))
+            os.chmod(path, 0o644)
+
+
 def act_site_add(b):
     """kind=docker: run an image in its own container. Otherwise: a program already listening on a port."""
-    taken = {SOCKS, PANEL, WS, API, 2019} | {s["port"] for s in state["sites"] if s["kind"] != "files"}
+    if b.get("kind") == "showcase":
+        name, contact = (" ".join(str(b.get(k, "")).split())[:60] for k in ("name", "contact"))
+        if contact and not re.fullmatch(r"@[\w.]{2,30}|[\w.+-]+@[\w.-]+\.\w+|[+\d][\d ()-]{6,19}", contact):
+            raise Fail("راه تماس باید ایمیل، شماره یا آیدی اینستاگرام با @ باشه.", "The contact must be an email, a phone number or an Instagram @name.")
+        old = next((s for s in state["sites"] if s["kind"] == "showcase" and s["domain"] == b.get("domain")), None)
+        d = old["domain"] if old else new_site(b.get("domain", ""))
+        name = name or d.split(".")[0].capitalize()
+        showcase_files(d, name, contact)
+        if old:
+            old.update(name=name, contact=contact)
+            return save()
+        state["sites"].append({"domain": d, "kind": "showcase", "name": name, "contact": contact})
+        return commit(users=False, caddy=True)
+    taken = {SOCKS, PANEL, WS, API, 2019} | {s["port"] for s in state["sites"] if "port" in s}
     if b.get("kind") == "docker":
         image = str(b.get("image", "")).strip()
         if not re.fullmatch(r"[a-z0-9][\w./:@-]{0,199}", image):
@@ -1202,7 +1448,7 @@ def act_site_delete(b):
         return
     state["sites"].remove(site)
     commit(users=False, caddy=True)
-    if site["kind"] == "files":
+    if site["kind"] in ("files", "showcase"):
         shutil.rmtree(f"{SITES}/{site['domain']}", ignore_errors=True)
     if site["kind"] == "docker":
         run(["systemctl", "stop", f"alirewa-site-{site['port']}"])
@@ -1238,6 +1484,18 @@ def restore(data):
     with open(os.open(RESTORE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
         f.write(data)
     start_job("alirewa-job", "/bin/bash", "-c", f"{CLI} restore {RESTORE}; rc=$?; rm -f {RESTORE}; exit $rc")
+
+
+def act_tunnel_open(b):
+    """A server that worked alone gets ready for an Iran server."""
+    if not single():
+        raise Fail("این گزینه اینجا کاربرد نداره.", "Not available on this server.")
+    if state["sites"]:
+        raise Fail("تانل به پورت ۴۴۳ احتیاج داره. اول سایت‌های این سرور رو حذف کن.",
+                   "The tunnel needs port 443. Remove the sites of this server first.")
+    cli("single", "off")
+    if run(["systemctl", "is-active", "-q", "alirewa-tunnel"])[0]:
+        raise Fail("تانل روشن نشد. گزارش سرور رو ببین.", "The tunnel did not start. See the server log.")
 
 
 def act_tunnel_use(b):
@@ -1331,13 +1589,13 @@ ACTIONS = {
     "people/add": act_people_add, "people/toggle": act_people_toggle, "people/edit": act_people_edit,
     "people/delete": act_people_delete,
     "protocol": act_protocol, "sni": act_sni, "domain": act_domain, "clean": act_clean,
-    "sites/add": act_site_add, "sites/delete": act_site_delete, "service": act_service, "tunnel/use": act_tunnel_use,
+    "sites/add": act_site_add, "sites/delete": act_site_delete, "service": act_service, "tunnel/use": act_tunnel_use, "tunnel/open": act_tunnel_open,
     "tunnel/add": act_tunnel_add, "tunnel/remove": act_tunnel_remove, "tunnel/exit": act_exit,
     "tunnel/forget": act_forget_iran, "test": act_test, "scan": act_scan, "password": act_password,
 }
 # What one panel may do on the other server. The family and the password travel by merge() instead.
 REMOTE = {"protocol", "sni", "domain", "clean", "sites/add", "sites/delete", "service", "tunnel/use", "tunnel/add",
-          "tunnel/remove", "tunnel/exit", "test", "scan"}
+          "tunnel/remove", "tunnel/exit", "tunnel/open", "test", "scan"}
 UNLOCKED = {"test", "scan"}  # slow and read-only, must not hold the lock
 
 
@@ -1364,7 +1622,7 @@ def dispatch(name, body):
 
 sessions = {}
 failures = {}
-TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2"}
+TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2", ".png": "image/png"}
 CSP = ("default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self'; "
        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
@@ -1379,22 +1637,81 @@ NAMES = {"reality": "Reality", "ws": "WebSocket", "hysteria": "Hysteria2",
          "wireguard": "WireGuard", "shadowsocks": "Shadowsocks"}
 
 
-APPS = {  # name, where to get it, deep link that adds a subscription
-    "android": [("v2rayNG", "https://github.com/2dust/v2rayNG/releases/latest", "v2rayng://install-sub?url={enc}#{name}"),
-                ("V2Box", "https://play.google.com/store/apps/details?id=dev.hexasoftware.v2box",
-                 "v2box://install-sub?url={enc}&name={name}"),
-                ("Hiddify", "https://github.com/hiddify/hiddify-app/releases/latest", "hiddify://import/{url}#{name}")],
-    "ios": [("V2Box", "https://apps.apple.com/app/id6446814690", "v2box://install-sub?url={enc}&name={name}"),
-            ("Streisand", "https://apps.apple.com/app/id6450534064", "streisand://import/{enc}"),
-            ("Hiddify", "https://apps.apple.com/app/id6596777532", "hiddify://import/{url}#{name}")],
-    "windows": [("v2rayN", "https://github.com/2dust/v2rayN/releases/latest", ""),
-                ("Hiddify", "https://github.com/hiddify/hiddify-app/releases/latest", "hiddify://import/{url}#{name}"),
-                ("Clash Verge", "https://github.com/clash-verge-rev/clash-verge-rev/releases/latest",
-                 "clash://install-config?url={enc}%3Ftype%3Dclash&name={name}")],
-    "mac": [("V2Box", "https://apps.apple.com/app/id6446814690", "v2box://install-sub?url={enc}&name={name}"),
-            ("v2rayN", "https://github.com/2dust/v2rayN/releases/latest", ""),
-            ("Hiddify", "https://github.com/hiddify/hiddify-app/releases/latest", "hiddify://import/{url}#{name}")],
+STORE = "https://apps.apple.com/app/id"
+APPS = {
+    # icon: the official icon, panel/<icon>.png
+    # repo + files: the button points at these files of the newest stable release on GitHub
+    # page: official store, for apps that are not on GitHub
+    # add: deep link that adds a subscription
+    "android": [
+        {"name": "v2rayNG", "icon": "v2rayng", "repo": "2dust/v2rayNG", "files": {"": r"v2rayNG_[\d.]+_universal\.apk"},
+         "add": "v2rayng://install-sub?url={enc}#{name}"},
+        {"name": "V2Box", "icon": "v2box", "page": "https://play.google.com/store/apps/details?id=dev.hexasoftware.v2box",
+         "add": "v2box://install-sub?url={enc}&name={name}"},
+        {"name": "Hiddify", "icon": "hiddify", "repo": "hiddify/hiddify-app", "files": {"": r"Hiddify-Android-universal\.apk"},
+         "add": "hiddify://import/{url}#{name}"}],
+    "ios": [
+        {"name": "V2Box", "icon": "v2box", "page": STORE + "6446814690", "add": "v2box://install-sub?url={enc}&name={name}"},
+        {"name": "Streisand", "icon": "streisand", "page": STORE + "6450534064", "add": "streisand://import/{enc}"},
+        {"name": "Hiddify", "icon": "hiddify", "page": STORE + "6596777532", "add": "hiddify://import/{url}#{name}"}],
+    "windows": [
+        {"name": "v2rayN", "icon": "v2rayn", "repo": "2dust/v2rayN", "files": {"": r"v2rayN-windows-64\.zip"}, "add": ""},
+        {"name": "Hiddify", "icon": "hiddify", "repo": "hiddify/hiddify-app", "files": {"": r"Hiddify-Windows-Setup-x64\.exe"},
+         "add": "hiddify://import/{url}#{name}"},
+        {"name": "Clash Verge", "icon": "clash", "repo": "clash-verge-rev/clash-verge-rev",
+         "files": {"": r"Clash\.Verge_[\d.]+_x64-setup\.exe"}, "add": "clash://install-config?url={enc}%3Ftype%3Dclash&name={name}"}],
+    "mac": [
+        {"name": "V2Box", "icon": "v2box", "page": STORE + "6446814690", "add": "v2box://install-sub?url={enc}&name={name}"},
+        {"name": "v2rayN", "icon": "v2rayn", "repo": "2dust/v2rayN",
+         "files": {"Apple": r"v2rayN-macos-arm64\.dmg", "Intel": r"v2rayN-macos-64\.dmg"}, "add": ""},
+        {"name": "Hiddify", "icon": "hiddify", "repo": "hiddify/hiddify-app", "files": {"": r"Hiddify-MacOS\.dmg"},
+         "add": "hiddify://import/{url}#{name}"}],
 }
+REPOS = sorted({a["repo"] for apps in APPS.values() for a in apps if "repo" in a})
+releases = {}  # repo -> {"tag", "files", "at"}, kept in ETC/apps.json
+
+
+def load_apps():
+    try:
+        with open(ETC + "/apps.json", encoding="utf-8") as f:
+            releases.update({k: v for k, v in json.load(f).items() if k in REPOS})
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
+def fetch_apps():
+    """Newest stable release of every app, straight from GitHub. A failed try keeps the last known one."""
+    proxy = ["-x", f"socks5h://127.0.0.1:{SOCKS}"] if tunnel_servers() else []
+
+    def get(url, *more):
+        code, out, _ = run(["curl", "-fsSL", "-m", "25", *proxy, *more, url], timeout=30)
+        return "" if code else out
+    changed = False
+    for repo in REPOS:
+        if time.time() - releases.get(repo, {}).get("at", 0) < 6 * 3600:
+            continue
+        try:
+            r = json.loads(get(f"https://api.github.com/repos/{repo}/releases/latest"))
+            tag, files = str(r["tag_name"]), [str(a["name"]) for a in r["assets"]]
+        except (ValueError, KeyError, TypeError):  # the API has an hourly limit per address, the site has none
+            tag = get(f"https://github.com/{repo}/releases/latest", "-o", "/dev/null", "-w", "%{url_effective}").rsplit("/", 1)[-1]
+            files = re.findall(r"/releases/download/[^/\"]+/([^\"/]+)\"", get(f"https://github.com/{repo}/releases/expanded_assets/{tag}"))
+        files = [f for f in files if re.fullmatch(r"[\w.-]+", f)]
+        if re.fullmatch(r"v?[\d.]+", tag) and files:
+            releases[repo] = {"tag": tag, "files": files, "at": int(time.time())}
+            changed = True
+    if changed:
+        write_file(ETC + "/apps.json", json.dumps(releases))
+
+
+def app_links(a):
+    """{"version", "links": [[label, url]]}. Without a fresh answer from GitHub, its own "latest" page."""
+    if "page" in a:
+        return {"version": "", "links": [["", a["page"]]]}
+    page, r = f"https://github.com/{a['repo']}/releases", releases.get(a["repo"])
+    links_ = [[label, f"{page}/download/{r['tag']}/{f}"] for label, rx in a["files"].items()
+              for f in r["files"] if re.fullmatch(rx, f)][:len(a["files"])] if r else []
+    return {"version": r["tag"].lstrip("v"), "links": links_} if links_ else {"version": "", "links": [["", page + "/latest"]]}
 
 
 def amount(b):
@@ -1415,7 +1732,7 @@ def status_line(p):
     if not allowed(p):
         return "⛔ اعتبار تموم شده، تمدید کن"
     volume = f"{amount(p['quota'] - used(p))} مانده" if p["quota"] else "حجم نامحدود"
-    days = f"{days_left(p)} روز مانده" if p["expires"] else "بدون تاریخ پایان"
+    days = f"{p['wait'] or days_left(p)} روز مانده" if p["expires"] or p["wait"] else "بدون تاریخ پایان"
     return f"{volume} | {days}"
 
 
@@ -1429,9 +1746,9 @@ def subscription(p):
 
 def clash(p):
     """The same servers for Clash (mihomo) apps. JSON is valid YAML."""
-    proxies = []
-    for key, e in entries() if allowed(p) else []:
-        where = "Iran" if key == "iran" else "Direct"
+    proxies, found = [], entries()
+    for key, e in found if allowed(p) else []:
+        where = place(key, found)
         host = e["host"] if e["cdn"] or not e["domain"] else e["domain"]
         for x in e["on"]:
             port, _ = PROTOCOLS[x]
@@ -1471,7 +1788,7 @@ WORDS = {
            "nolimit": "نامحدود", "days": "{} روز", "over": "اعتبارت تموم شده. برای تمدید به مدیر پیام بده.",
            "apps": "چطوری وصل بشم؟", "appsnote": "یکی از این برنامه‌ها رو نصب کن و بعد «افزودن به برنامه» رو بزن. همهٔ سرورها خودشون اضافه می‌شن.",
            "appscopy": "یکی از این برنامه‌ها رو نصب کن، «کپی همه» رو بزن و توی برنامه از کلیپ‌بورد واردش کن.",
-           "any": "برنامهٔ دیگه‌ای داری؟", "install": "نصب", "import": "افزودن به برنامه", "copyall": "کپی همه", "subcopy": "کپی لینک اشتراک",
+           "any": "برنامهٔ دیگه‌ای داری؟", "install": "دانلود", "version": "نسخهٔ {}", "places": "هم‌زمان روی {} دستگاه کار می‌کنه.", "import": "افزودن به برنامه", "copyall": "کپی همه", "subcopy": "کپی لینک اشتراک",
            "ways": "لینک تکی سرورها", "waysnote": "اگه روش بالا جواب نداد",
            "iran": "از سرور ایران", "direct": "اتصال مستقیم به خارج",
            "file": "دانلود فایل", "copy": "کپی لینک", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن رو کپی کن",
@@ -1482,12 +1799,15 @@ WORDS = {
            "nolimit": "Unlimited", "days": "{} days", "over": "Your plan has ended. Ask the admin to renew it.",
            "apps": "How do I connect?", "appsnote": "Install one app, then press Import. Every server is added and stays up to date.",
            "appscopy": "Install one app, copy everything, then choose import from clipboard in the app.",
-           "any": "Any other app", "install": "Install", "import": "Import", "copyall": "Copy all", "subcopy": "Copy subscription link",
+           "any": "Any other app", "install": "Download", "version": "Version {}", "places": "Works on {} devices at the same time.", "import": "Import", "copyall": "Copy all", "subcopy": "Copy subscription link",
            "ways": "Separate links", "waysnote": "Only if the way above does not work.",
            "iran": "Through the Iran server", "direct": "Straight to the foreign server",
            "file": "Get file", "copy": "Copy link", "qr": "QR code", "copied": "Copied", "copythis": "Copy this text",
            "yes": "This device is going through the VPN", "no": "This device is not connected to the VPN"},
 }
+
+
+ICONS = {a["icon"] + ".png" for apps in APPS.values() for a in apps}
 
 
 def person_page(p, lang):
@@ -1508,7 +1828,7 @@ def person_page(p, lang):
     left = max(0, p["quota"] - used(p))
     usage = tile("data", w["volume"], size(left), w["of"].format(size(p["quota"])), left, p["quota"]) if p["quota"] else \
         tile("data", w["volume"], w["nolimit"], w["used"].format(size(used(p))))
-    days = days_left(p)
+    days = p["wait"] or days_left(p)
     usage += tile("clock", w["time"], w["nolimit"] if days is None else w["days"].format(str(days).translate(fa)))
     over = "" if allowed(p) else f'<p class="callout callout--warn">{w["over"]}</p>'
     found = all_links(p)
@@ -1517,11 +1837,15 @@ def person_page(p, lang):
     guides = ""
     for device, apps in APPS.items():
         rows = []
-        for name, get, deep in apps:
-            deep = sub and deep.format(enc=quote(sub, safe=""), url=sub, name="AlirewaPanel")
+        for a in apps:
+            deep = sub and a["add"].format(enc=quote(sub, safe=""), url=sub, name="AlirewaPanel")
             add = f'<a class="btn btn--primary" href="{html.escape(deep)}" data-icon="plus">{w["import"]}</a>' if deep else copy.format(" btn--primary")
-            rows.append(f'<li class="config"><strong><bdi>{name}</bdi></strong><div class="actions">'
-                        f'<a class="btn" href="{html.escape(get)}" target="_blank" rel="noreferrer" data-icon="download">{w["install"]}</a>{add}</div></li>')
+            new = app_links(a)
+            version_ = f'<span class="small">{w["version"].format("<bdi>" + new["version"] + "</bdi>")}</span>' if new["version"] else ""
+            get = "".join(f'<a class="btn" href="{html.escape(url_)}" rel="noreferrer" data-icon="download">{w["install"]}'
+                          f'{" " + label if label else ""}</a>' for label, url_ in new["links"])
+            rows.append(f'<li class="config app"><img class="app-icon" src="/assets/{a["icon"]}.png" width="44" height="44" alt="">'
+                        f'<div class="stack"><strong><bdi>{a["name"]}</bdi></strong>{version_}</div><div class="actions">{get}{add}</div></li>')
         guides += f'<ul class="configs" data-for="{device}" hidden>{"".join(rows)}</ul>'
     subscribe = (f'<div class="config"><span>{w["any"]}</span><div class="actions">{copy.format("")}'
                  f'<button class="btn btn--quiet" type="button" data-icon="qr" data-qr="{p["token"]}/sub/sub.svg" aria-expanded="false">{w["qr"]}</button>'
@@ -1539,9 +1863,11 @@ def person_page(p, lang):
                 f'aria-expanded="false">{w["qr"]}</button></div>'
                 f'<img class="qr" alt="{w["qr"]}, {NAMES[key]}" hidden></li>')
         head = f'<h3>{w["iran" if where == "iran" else "direct"]}</h3>' if len(found) > 1 else ""
+        if len(found) > 2 and where != "iran":
+            head = head.replace("</h3>", f" <bdi>{where}</bdi></h3>")
         groups.append(f'<div class="group">{head}<ul class="configs">{"".join(rows)}</ul></div>')
     values = {**w, "lang": lang, "guides": guides, "configs": "".join(groups), "subscribe": subscribe, "usage": usage,
-              "over": over, "how": w["appsnote"] if sub else w["appscopy"], "name": html.escape(p["name"])}
+              "over": over, "places": f'<p class="note">{w["places"].format(str(p["devices"]).translate(fa))}</p>' if p["devices"] else "", "how": w["appsnote"] if sub else w["appscopy"], "name": html.escape(p["name"])}
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], page)
 
 
@@ -1622,7 +1948,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.qr(p, m.group(2), m.group(3))
             if name == "index.html":
                 return self.asset(name)
-        m = re.fullmatch(r"/assets/([a-z]+\.(?:css|js|woff2))", path)
+        m = re.fullmatch(r"/assets/([a-z0-9]+\.(?:css|js|woff2|png))", path)
         if m:
             return self.asset(m.group(1))
         m = re.fullmatch(r"/u/([\w-]{20,40})(/.*)?", path)
@@ -1633,11 +1959,12 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = None
 
     def asset(self, name):
-        if name not in ("index.html", "app.css", "app.js", "icons.js", "theme.js", "person.js", "vazirmatn.woff2"):
+        if name not in ("index.html", "app.css", "app.js", "icons.js", "theme.js", "person.js", "vazirmatn.woff2") \
+                and name not in ICONS:
             return self.reply(404, "404")
         with open(os.path.join(WEB, name), "rb") as f:
             data = f.read()
-        cache = "max-age=31536000, immutable" if name.endswith("woff2") else "no-cache"
+        cache = "max-age=31536000, immutable" if name.endswith("woff2") else "max-age=86400" if name.endswith("png") else "no-cache"
         self.reply(200, data, TYPES[os.path.splitext(name)[1]], [("Cache-Control", cache)])
 
     def qr(self, p, where, key):
@@ -1773,11 +2100,11 @@ class Handler(BaseHTTPRequestHandler):
         recent = [t for t in failures.get(ip, []) if t > now - 900]
         if len(recent) >= 6:
             return self.json(429, {"error": {"fa": "زیاد اشتباه زدی. یه ربع دیگه امتحان کن.", "en": "Too many attempts. Try again in 15 minutes."}})
+        if len(failures) > 5000:
+            failures.clear()
+        failures[ip] = recent + [now]  # counted before the slow check, so parallel guesses count too
         good = check_password(str(body.get("password", ""))[:200])
         if not good or str(body.get("user", "")).strip().lower() != state["password"]["user"].lower():
-            if len(failures) > 5000:
-                failures.clear()
-            failures[ip] = recent + [now]
             return self.json(403, {"error": {"fa": "نام کاربری یا رمز اشتباهه.", "en": "Wrong username or password."}})
         failures.pop(ip, None)
         for k in [k for k, t in sessions.items() if t < now]:
@@ -1829,7 +2156,9 @@ def main():
     elif cmd == "serve":
         load()
         check_cert()
-        threading.Thread(target=monitor, daemon=True).start()
+        load_apps()
+        for f in (monitor, watch_loop):
+            threading.Thread(target=f, daemon=True).start()
         ThreadingHTTPServer.daemon_threads = True
         ThreadingHTTPServer(("127.0.0.1", PANEL), Handler).serve_forever()
 

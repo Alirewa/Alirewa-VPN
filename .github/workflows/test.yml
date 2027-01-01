@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m py_compile panel/panel.py && node --check panel/app.js && node --check panel/icons.js && node --check panel/person.js && node --check panel/theme.js
+      - run: python3 -m py_compile panel/panel.py && node --check panel/app.js && node --check panel/icons.js && node --check panel/person.js && node --check panel/theme.js && node --check showcase/site.js
       - run: shellcheck -S warning install.sh tests/*.sh
   tunnel:
     runs-on: ubuntu-24.04
