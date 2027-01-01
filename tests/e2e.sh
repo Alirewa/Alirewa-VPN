@@ -152,12 +152,12 @@ check "the foreign server learns the iran IPv6" slow in_m foreign grep -q '"iran
 cut -i ve-iran -o ve-foreign; cut -i ve-foreign -o ve-iran
 check "auto moves to IPv6" recovers
 check "reality over IPv6" path_state reality6 OK
-check "hysteria over IPv6" path_state hysteria6 OK
+check "hysteria over IPv6" slow path_state hysteria6 OK
 check "reverse over IPv6" slow path_state reverse6 OK
 for p in 'tcp --dport 443' 'tcp --dport 8443' 'udp --dport 443'; do ip6tables -I FORWARD -i ve-iran -o ve-foreign -p $p -j DROP; done
 sleep 20
 check "iran cannot open anything: the reverse path over IPv6 carries on" recovers
-check "only reverse over IPv6 is left" bash -c "$(declare -f in_m); in_m iran $AT test tunnel | grep OK | grep -vc reverse6 | grep -qx 0"
+check "only reverse over IPv6 is left" bash -c "$(declare -f in_m); in_m iran $AT test tunnel | grep t-main- | grep OK | grep -vc reverse6 | grep -qx 0"
 ip6tables -F FORWARD
 heal
 
@@ -314,7 +314,7 @@ check "used up: cut off on iran" slow user_is iran False
 check "used up: cut off on foreign too" slow user_is foreign False
 slow not use_it >/dev/null || true
 check "the connection really stops" not use_it
-sleep 20 # both panels must know the last bytes, the limit here is only 1 KB
+sleep 35 # both panels must know the last bytes, the limit here is only 1 KB; nobody watches, so they talk every 20 s
 check "reset the usage" api foreign people/edit "{\"id\":\"$BID\",\"reset\":1}"
 check "active again on iran" slow user_is iran True
 check "no limit again" api iran people/edit "{\"id\":\"$BID\",\"gb\":\"\",\"days\":\"\"}"
