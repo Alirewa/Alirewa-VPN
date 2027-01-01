@@ -1304,7 +1304,7 @@ WORDS = {
            "nolimit": "نامحدود", "days": "{} روز", "over": "اعتبارت تمام شده. برای تمدید به مدیر خبر بده.",
            "apps": "راه‌اندازی در دو قدم", "appsnote": "یک برنامه را نصب کن، بعد «وارد کردن» را بزن. همهٔ سرورها خودکار اضافه و به‌روز می‌شوند.",
            "appscopy": "یک برنامه را نصب کن، همه را کپی کن و در برنامه «وارد کردن از کلیپ‌بورد» را بزن.",
-           "install": "نصب", "import": "وارد کردن", "copyall": "کپی همه", "subcopy": "کپی لینک اشتراک",
+           "any": "هر برنامهٔ دیگر", "install": "نصب", "import": "وارد کردن", "copyall": "کپی همه", "subcopy": "کپی لینک اشتراک",
            "ways": "لینک‌های جدا", "waysnote": "فقط اگر راه بالا جواب نداد.",
            "iran": "از سرور ایران", "direct": "مستقیم به خارج",
            "file": "گرفتن فایل", "copy": "کپی لینک", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن را کپی کن",
@@ -1315,7 +1315,7 @@ WORDS = {
            "nolimit": "Unlimited", "days": "{} days", "over": "Your plan has ended. Ask the admin to renew it.",
            "apps": "Set up in two steps", "appsnote": "Install one app, then press Import. Every server is added and stays up to date.",
            "appscopy": "Install one app, copy everything, then choose import from clipboard in the app.",
-           "install": "Install", "import": "Import", "copyall": "Copy all", "subcopy": "Copy subscription link",
+           "any": "Any other app", "install": "Install", "import": "Import", "copyall": "Copy all", "subcopy": "Copy subscription link",
            "ways": "Separate links", "waysnote": "Only if the way above does not work.",
            "iran": "Through the Iran server", "direct": "Straight to the foreign server",
            "file": "Get file", "copy": "Copy link", "qr": "QR code", "copied": "Copied", "copythis": "Copy this text",
@@ -1354,7 +1354,7 @@ def person_page(p, lang):
             rows.append(f'<li class="config"><strong><bdi>{name}</bdi></strong><div class="actions">'
                         f'<a class="btn" href="{html.escape(get)}" target="_blank" rel="noreferrer">{w["install"]}</a>{add}</div></li>')
         guides += f'<ul class="configs" data-for="{device}" hidden>{"".join(rows)}</ul>'
-    subscribe = (f'<div class="config"><span>{w["subcopy"]}</span><div class="actions">{copy.format("")}'
+    subscribe = (f'<div class="config"><span>{w["any"]}</span><div class="actions">{copy.format("")}'
                  f'<button class="btn btn--quiet" type="button" data-qr="{p["token"]}/sub/sub.svg" aria-expanded="false">{w["qr"]}</button>'
                  f'</div><img class="qr" alt="{w["qr"]}" hidden></div>') if sub else ""
     groups = []
