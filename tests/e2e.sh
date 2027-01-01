@@ -201,8 +201,11 @@ foreign_knows() { in_m foreign grep -q '"iran_ip": "10.9.2.3"' /etc/alirewa-tunn
 check "the foreign server finds the new iran address" slow foreign_knows
 check "the reverse path works again" slow path_state reverse OK
 check "the internet still works" net
-newip foreign 10.9.1.3 $F; newip iran 10.9.2.3 $I
+# one at a time: two servers without a domain that move at the same moment cannot find each other
+newip foreign 10.9.1.3 $F
 check "moving back works too" slow on_iran $F
+newip iran 10.9.2.3 $I
+check "the tunnel is up after both moves" slow net
 fi
 
 if [[ $PART == panel || $PART == all ]]; then
