@@ -51,12 +51,13 @@ setup() {
     nsenter -t "$p" -n sh -c "ip addr add 10.9.$i.2/24 dev host0; ip link set host0 up; ip route add default via 10.9.$i.1"
     i=$((i + 1))
   done
-  for _ in $(seq 20); do in_m iran bash -c "echo >/dev/tcp/$F/9" 2>&1 | grep -q refused && break; sleep 0.5; done
-  in_m iran bash -c "echo >/dev/tcp/$F/9" 2>&1 | grep -q refused || { echo "test network is broken"; ip -br a; exit 1; }
   iptables -A LINK -i ve-iran -o ve-foreign -j ACCEPT
   iptables -A LINK -i ve-iran -j REJECT
   iptables -A LINK -i ve-foreign -j ACCEPT
   iptables -A LINK -o ve-foreign -j ACCEPT
+  linked() { in_m iran timeout 2 bash -c "echo >/dev/tcp/$F/9" 2>&1 | grep -q refused; }
+  for _ in $(seq 10); do linked && break; sleep 1; done
+  linked || { echo "test network is broken"; ip -br a; in_m iran ip -br a; in_m foreign ip -br a; exit 1; }
 }
 
 cut() { iptables -A CUT "$@" -j DROP; }

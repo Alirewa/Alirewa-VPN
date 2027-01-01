@@ -138,6 +138,8 @@ install_self() {
   src="$(cd "$(dirname "$src")" && pwd)"
   mkdir -p "$APP/panel"
   install -m 644 "$src"/panel/* "$APP/panel/"
+  rm -rf "$APP/sites"
+  cp -r "$src/sites" "$APP/sites"
   # Everything the Iran server needs when it cannot reach GitHub, in one file.
   tar czf "$APP/bundle.tar.gz" --transform 's,^,alirewa/,' -C "$src" install.sh panel sites -C "$APP" "$(basename "$APP"/Xray-*.zip)"
 }
@@ -723,8 +725,8 @@ cmd_domain() {
   echo "Its A record must point to this server, directly or through Cloudflare."
   panel_edit act domain "domain=$d" || return 1
   echo "Waiting for the SSL certificate (port 80 must be open)"
-  local i
-  for i in $(seq 24); do
+  local _
+  for _ in $(seq 24); do
     if curl -fsS -o /dev/null -m 5 --resolve "$d:2096:127.0.0.1" "https://$d:2096/assets/app.css" 2>/dev/null; then
       ok "Certificate is active. Panel: $(panel url)"
       return 0
