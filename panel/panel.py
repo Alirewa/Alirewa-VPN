@@ -2324,8 +2324,13 @@ def app_links(a):
     return {"version": r["tag"].lstrip("v"), "links": links_} if links_ else {"version": "", "links": [["", page + "/latest"]]}
 
 
+def gigs(b):
+    """9.84, 9.5 or 10: two digits, rounded down, so a used plan never looks full."""
+    return f"{b * 100 // GB / 100:.2f}".rstrip("0").rstrip(".")
+
+
 def amount(b):
-    return f"{b / GB:.1f}".removesuffix(".0") + " GB" if b >= GB else f"{b >> 20} MB"
+    return gigs(b) + " GB" if b >= GB else f"{b >> 20} MB"
 
 
 def days_left(p):
@@ -2393,7 +2398,7 @@ def status_line(p):
     """Name of the first, fake entry of a subscription: what is left, visible in every app."""
     if not allowed(p):
         return "⛔ account ended | ask the admin to renew"
-    volume = f"{(p['quota'] - used(p)) / GB:.1f}".removesuffix(".0") + "G" if p["quota"] else "Unlimited"
+    volume = gigs(p['quota'] - used(p)) + "G" if p["quota"] else "Unlimited"
     n = p["wait"] or days_left(p)
     return f"🌐 account Traffic: {volume} | {'No end date' if n is None else '1 day' if n == 1 else f'{n} days'}"
 

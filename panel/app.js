@@ -34,7 +34,7 @@ function size(b) {
   const u = L(['بایت', 'کیلوبایت', 'مگابایت', 'گیگابایت', 'ترابایت'], ['B', 'KB', 'MB', 'GB', 'TB']);
   let i = 0;
   while (b >= 1000 && i < 4) { b /= 1024; i++; } // GB as phones and VPN apps count it
-  return n(b, i < 2 ? 0 : 1) + ' ' + u[i];
+  return n(i > 2 ? Math.floor(b * 100) / 100 : b, [0, 0, 1, 2, 2][i]) + ' ' + u[i];
 }
 function span(sec) {
   const m = Math.max(1, Math.round(sec / 60));
