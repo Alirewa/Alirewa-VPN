@@ -1,4 +1,7 @@
 """The state at the top of the user page: python tests/status.py"""
+import os
+import subprocess
+import tempfile
 import dev_panel as D
 P, me, now = D.P, D.me, lambda client="203.0.113.99", lang="en": D.P.status(D.me, lang, client)
 
@@ -26,5 +29,21 @@ me["on"] = False
 check("an ended plan is not active", not now()["active"])
 me["on"] = True
 check("the page has every word filled in", all("{{" not in P.person_page(me, x) for x in ("fa", "en")))
+
+# a reload of the web server that never ends
+calls, real, P.CADDYFILE = [], P.run, os.path.join(tempfile.mkdtemp(), "Caddyfile")
+
+
+def stuck(cmd, stdin=None, timeout=60):
+    calls.append(cmd[1])
+    if cmd[1] == "reload-or-restart":
+        raise subprocess.TimeoutExpired(cmd, timeout)
+    return 0, "", ""
+
+
+P.run = stuck
+P.apply_caddy()
+P.run = real
+check("a stuck web server is restarted", calls == ["validate", "reload-or-restart", "restart"])
 print("ALL PASSED" if not bad else f"{len(bad)} failed")
 raise SystemExit(bool(bad))

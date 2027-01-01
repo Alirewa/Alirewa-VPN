@@ -606,7 +606,11 @@ def apply_caddy():
         sys.stderr.write(err[-1500:] + "\n")
         raise Fail("تنظیم دامنه اعمال نشد.", "The domain settings were refused.")
     os.replace(new, CADDYFILE)
-    if run(["systemctl", "reload-or-restart", "caddy"])[0]:
+    try:
+        bad = run(["systemctl", "reload-or-restart", "caddy"], timeout=20)[0]
+    except subprocess.TimeoutExpired:  # Caddy 2.6 waits without end for a WebSocket whose device vanished
+        bad = True
+    if bad and run(["systemctl", "restart", "caddy"])[0]:
         raise Fail("وب‌سرور روشن نشد.", "The web server did not start.")
 
 
