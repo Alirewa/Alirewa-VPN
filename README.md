@@ -38,14 +38,17 @@ It was built for a small group, where staying connected matters more than having
 - A device limit for every user. The default is 2, and a third device is cut off until a place is free.
 - Data and day limits, days that start counting at the first connection, and data that renews every 30 days. All of it is set in one small window when you create a user.
 - Your own name on every config, from a template like `@Alirewa - {user}`.
+- A traffic counter for each server, for the last 30 days.
 - Servers show up with their country and flag, detected from their IP.
 - Adding or changing a user disconnects nobody else.
-- Persian and English, dark and light, on phone and desktop.
+- English and Persian, dark and light, on phone and desktop.
 
 **For the connection**
 
 - Reality, Hysteria2, WireGuard, Shadowsocks and WebSocket, all ready after the install.
-- Four tunnel paths. Each one is checked every 15 seconds and a healthy one takes over when one is blocked.
+- Four tunnel paths, and three more over IPv6 when both servers have it. Each one is checked every 15 seconds and a healthy one takes over when one is blocked.
+- **Plan B in one click.** Move everyone between the Iran server and a direct connection, with a test result next to each way. User links stay the same.
+- **Change a server's IP whenever you need to.** The servers find the new address and reconnect on their own.
 - A real test: the panel opens YouTube, Telegram, Instagram and X through every protocol and shows you what worked.
 - If your server's IP gets blocked, WebSocket can go through Cloudflare. The panel finds the fastest Cloudflare address from inside Iran.
 
@@ -58,9 +61,9 @@ It was built for a small group, where staying connected matters more than having
 
 | You have | What to install | Good for |
 | --- | --- | --- |
-| One server abroad | `single` | The simplest start, while its IP is reachable |
-| One abroad, one in Iran | `foreign`, then `iran` | The most stable setup |
-| Several abroad, one in Iran | `foreign` on each, then `iran` | A spare when one IP is blocked |
+| One server abroad | option 1, direct | The simplest start, while its IP is reachable |
+| One abroad, one in Iran | option 2 abroad, then the Iran server | The most stable setup |
+| Several abroad, one in Iran | option 2 on each, then the Iran server | A spare when one IP is blocked |
 
 You can start with one server and turn the tunnel on later from the panel. Your users stay.
 
@@ -68,9 +71,11 @@ You can start with one server and turn the tunnel on later from the panel. Your 
 
 You need Ubuntu 24 and root access. 1 GB of RAM is enough abroad. We recommend 2 GB in Iran.
 
+The same two lines work on every server. The installer finds out on its own whether the server is in Iran, what its address is and which disguise site works there. You only answer what it can't know.
+
 ### Step 1: point your domain
 
-This is optional, but the subscription link needs it. Create one A record for each server:
+Optional, but worth it. The subscription link needs a domain, and with one you can replace a server's IP later without touching any user link. Create one A record for each server:
 
 | Name | Value |
 | --- | --- |
@@ -93,22 +98,22 @@ Do this in your provider's firewall:
 
 ### Step 3: install the foreign server
 
-Connect with SSH and run these two lines:
+Always start abroad. Connect with SSH and run these two lines:
 
 ```bash
 curl -LO https://github.com/Alirewa/Alirewa-VPN/raw/main/install.sh
-bash install.sh foreign
+bash install.sh
 ```
 
-It asks for the Iran server's IP and for a subdomain for this server. At the end it prints the panel link, your login and a token that starts with `AT1`. **Treat the token like a password.**
+It asks two things: whether users connect directly or through a server in Iran too, and the subdomain of this server. Press Enter to skip the domain. If you chose the tunnel, at the end it also prints a token that starts with `AT1`. **Treat the token like a password.**
 
-Only have this one server? Use `bash install.sh single` instead, and skip the next step.
+Chose the direct way? You are done. Skip the next step. You can turn the tunnel on later from the panel.
 
 ### Step 4: install the Iran server
 
 ```bash
 curl -LO https://github.com/Alirewa/Alirewa-VPN/raw/main/install.sh
-bash install.sh iran
+bash install.sh
 ```
 
 Paste the token, enter the subdomain, and the two servers find each other. It can also put a ready-made website on your main domain. The login is the same on both.
@@ -123,7 +128,7 @@ FROM=root@FOREIGN_IP
 DIR=/opt/alirewa-tunnel
 scp $FROM:$DIR/bundle.tar.gz .
 tar xzf bundle.tar.gz
-bash alirewa/install.sh iran
+bash alirewa/install.sh
 ```
 
 </details>
@@ -165,6 +170,7 @@ If the panel won't open or you forgot the password, type `Alirewa` on the server
 | `Alirewa link` | Prints the panel address |
 | `Alirewa reset` | Makes a new username and password |
 | `Alirewa test` | Tests the tunnel and every protocol |
+| `Alirewa route direct` | Plan B: everyone connects directly. Also `iran` or `both` |
 | `Alirewa update` | Updates to the newest version |
 | `Alirewa backup` | Saves users, keys and settings |
 | `Alirewa restore FILE` | Brings a backup back |
@@ -172,13 +178,43 @@ If the panel won't open or you forgot the password, type `Alirewa` on the server
 
 Updating, or running the installer again, keeps your users and settings.
 
+## Traffic and plan B
+
+Traffic in Iran is often limited or expensive, so it helps to know who uses it:
+
+| Way | For each GB a user downloads |
+| --- | --- |
+| Through Iran | The Iran server receives 1 GB from abroad and sends 1 GB to the user |
+| Direct | The Iran server is not used. Only the foreign server counts it |
+
+Uploads go the other way round. Check what your provider charges: some count only what the server receives, some count both. The **Status** page shows both numbers for the last 30 days. The tunnel checks use some traffic too, about 10 GB in a month.
+
+To switch, open **Tunnel** and pick a way under **Which way do users connect?**
+
+- **Both** is the default. Apps get both ways.
+- **Through Iran** lists only the Iran server.
+- **Direct** is plan B. The Iran server stops carrying users, so it uses almost no traffic.
+
+No link changes. Apps pick up the new list when they update the subscription. Look at the test result first: direct only helps while the foreign IP is reachable from Iran.
+
+If the Iran server is off completely, its panel and links don't open either. Switch from the foreign panel, and give your users the **spare link** from the user's details. It is the same subscription on the foreign domain.
+
+## Changing a server's IP
+
+1. Replace the IP in your provider's panel and start the server.
+2. In your DNS, put the new IP in the A record of the same subdomain.
+
+That's all. The server notices its new address, and the other one finds it over a path that still works or through the domain. The panel tells you if a domain still points to the old address.
+
+User links are made with the domain, so they stay as they are. Without a domain the links contain the IP and have to be sent again.
+
 ## Common questions
 
 **My foreign IP is blocked in Iran. What now?**
-Put the foreign server's domain behind Cloudflare with the orange cloud on and SSL set to Full, then enter the same domain in **Settings**. In **Protocols**, look for the fastest Cloudflare address. The WebSocket link then goes through Cloudflare.
+The simplest fix is a new IP, see [above](#changing-a-servers-ip). Or put the foreign server's domain behind Cloudflare with the orange cloud on and SSL set to Full, then enter the same domain in **Settings**. In **Protocols**, look for the fastest Cloudflare address. The WebSocket link then goes through Cloudflare.
 
 **How do I add a second foreign server?**
-Install it with `foreign` as usual, then paste its token in the **Tunnel** tab.
+Install it with the tunnel option as usual, then paste its token in the **Tunnel** tab.
 
 **What counts as one device?**
 One network address. Two phones on the same Wi-Fi look like one device to the server, so the limit can't tell them apart.

@@ -71,6 +71,9 @@ recovers() { # seconds until the auto path works again
 
 setup
 check "iran has no direct internet" not in_m iran curl -fsS -m 5 https://github.com -o /dev/null
+in_m foreign bash -c '(sleep 12; echo 9) | TERM=xterm timeout 60 script -qec "bash /root/repo/install.sh" /dev/null' >/tmp/asked 2>&1 || true
+check "the installer finds out where the server is" grep -q "outside Iran" /tmp/asked
+check "it asks for direct or tunnel" grep -q "How will users connect" /tmp/asked
 check "foreign install" in_m foreign bash /root/repo/install.sh foreign --name main --iran-ip $I --public-ip $F
 TOKEN=$(in_m foreign $AT token)
 check "running the installer again only updates" in_m foreign bash /root/repo/install.sh foreign --name main --iran-ip $I --public-ip $F
@@ -150,6 +153,53 @@ check "auto moves to IPv6" recovers
 check "reality over IPv6" path_state reality6 OK
 check "hysteria over IPv6" path_state hysteria6 OK
 heal
+
+echo "--- plan B"
+in_m foreign $AT reset boss $PW >/dev/null
+api foreign login boss $PW >/dev/null
+check "the panels are linked" slow api_is foreign "S['iran']['online'] and names == ['me']"
+subscription() { curl -kfsS "https://$F:2096/u/$TOK/sub" | base64 -d | grep -v "127.0.0.1:1"; }
+configs() { api foreign state | python3 -c "import json,sys; print([g['links'] for g in json.load(sys.stdin)['people'][0]['groups']])"; }
+TOK=$(api foreign state | python3 -c "import json,sys; print(json.load(sys.stdin)['people'][0]['token'])")
+BEFORE=$(configs)
+subscription >/tmp/sub.both
+check "both ways in the subscription" bash -c "grep -q '$I' /tmp/sub.both && grep -q '$F' /tmp/sub.both"
+blocked() { in_m iran python3 -c "
+import json; c=json.load(open('/etc/alirewa-tunnel/users.json'))
+n=[len(i['settings']['users']) for i in c['inbounds'] if i['tag']=='hysteria'][0]
+raise SystemExit(0 if n == 1 else 1)"; }
+check "switch to direct on the foreign panel" api foreign route '{"mode":"direct"}'
+check "the iran server stops carrying users" soon blocked
+subscription >/tmp/sub.direct
+check "only the direct way in the subscription" bash -c "! grep -q '$I' /tmp/sub.direct && grep -q '$F' /tmp/sub.direct"
+check "the links did not change" test "$BEFORE" = "$(configs)"
+check "the iran server itself is still tested" in_m iran bash -c "Alirewa test | grep -q 'iran-hysteria OK'"
+check "a wrong way is refused" not api foreign route '{"mode":"x"}'
+check "switch back in the terminal of iran" in_m iran $AT route iran
+check "the other panel follows" slow api_is foreign "d['route'] == 'iran'"
+check "the iran server carries users again" not blocked
+check "both again" api foreign route '{"mode":"both"}'
+
+echo "--- a server gets a new address"
+newip() { # machine old new ; like a provider that replaces the address while the server is off
+  local p; p=$(machinectl show "$1" -p Leader --value)
+  in_m "$1" systemctl stop alirewa-panel
+  nsenter -t "$p" -n sh -c "ip addr del $2/24 dev host0; ip addr add $3/24 dev host0; ip route replace default via ${3%.*}.1"
+  in_m "$1" systemctl start alirewa-panel
+}
+on_iran() { in_m iran cat /etc/alirewa-tunnel/servers/main.json | grep -q "\"ip\": \"$1\""; }
+newip foreign $F 10.9.1.3
+check "iran finds the new foreign address" slow on_iran 10.9.1.3
+check "the tunnel uses it" slow path_state reality OK
+check "the panel answers there" soon curl -kfsS -o /dev/null "https://10.9.1.3:2096/u/$TOK"
+check "a new token has it" in_m foreign bash -c 'Alirewa token | cut -c5- | tr "_-" "/+" | base64 -d 2>/dev/null | grep -q 10.9.1.3'
+newip iran $I 10.9.2.3
+foreign_knows() { in_m foreign grep -q '"iran_ip": "10.9.2.3"' /etc/alirewa-tunnel/server.json; }
+check "the foreign server finds the new iran address" slow foreign_knows
+check "the reverse path works again" slow path_state reverse OK
+check "the internet still works" net
+newip foreign 10.9.1.3 $F; newip iran 10.9.2.3 $I
+check "moving back works too" slow on_iran $F
 fi
 
 if [[ $PART == panel || $PART == all ]]; then

@@ -8,7 +8,7 @@
 #   bash install.sh single     one server only, no tunnel
 set -euo pipefail
 
-VERSION="0.4.1"
+VERSION="0.5.0"
 XRAY_VERSION="v26.12.22"
 SHA_AMD64="70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e"
 SHA_ARM64="8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6"
@@ -45,7 +45,7 @@ usage() {
 Alirewa VPN $VERSION
 
 Install:
-  install.sh                     asks a few questions
+  install.sh                     finds out where the server is, then asks little
   install.sh foreign [--iran-ip IP] [--name NAME] [--public-ip IP] [--sni DOMAIN]
   install.sh iran [--token TOKEN] [--public-ip IP]
   install.sh single [--public-ip IP]     one server outside Iran, no tunnel
@@ -62,6 +62,7 @@ or directly:
   Alirewa ports                  ports to open in the provider firewall
   Alirewa bbr                    turn on BBR and network tuning
   Alirewa test                   test the tunnel, the protocols and filtered sites
+  Alirewa route both|iran|direct     how users connect: plan B is "direct"
   Alirewa use auto|PATH          automatic tunnel path, or pin one (Iran)
   Alirewa add TOKEN | remove NAME    foreign servers (Iran)
   Alirewa token                  token for the Iran server (foreign)
@@ -498,6 +499,19 @@ elif cmd == "iran-ip":
     d = load(ETC + "/server.json")
     d["iran_ip"] = "" if sys.argv[2] == "none" else sys.argv[2]
     save(ETC + "/server.json", d)
+elif cmd == "own-ip":  # only the token carries it
+    d = load(ETC + "/server.json")
+    d["ip"] = str(ipaddress.ip_address(sys.argv[2]))
+    save(ETC + "/server.json", d)
+elif cmd == "server-ip":  # Iran side: a foreign server got a new address
+    f = f"{ETC}/servers/{sys.argv[2]}.json"
+    d = load(f)
+    ip, ip6 = str(ipaddress.ip_address(sys.argv[3])), sys.argv[4] if len(sys.argv) > 4 else ""
+    if ip != d["ip"]:
+        d["was"] = [x for x in d.get("was", []) + [d["ip"]] if x != ip][-5:]
+    d["ip"], d["ip6"] = ip, "" if ip6 in ("", "none") else str(ipaddress.IPv6Address(ip6))
+    save(f, d)
+    print(0 if d.get("no_reverse") else d["p_reverse"])
 elif cmd == "single":
     d = load(ETC + "/server.json")
     d["single"] = sys.argv[2] == "on"
@@ -677,9 +691,6 @@ cmd_foreign() {
   if [[ $single == 1 ]]; then title "Alirewa VPN $VERSION: one server"; else title "Alirewa VPN $VERSION: foreign server"; fi
   check_web_ports
   install_deps
-  if [[ -z $iran_ip && $single == 0 && -t 0 ]]; then
-    iran_ip=$(ask "  Iran server IP (Enter = none): ")
-  fi
   [[ -z $iran_ip ]] || valid_ip "$iran_ip" || die "Not a valid IP: $iran_ip"
   if [[ $single == 0 ]]; then
     for p in "$pr" "$px"; do ! port_busy "$p" tcp || die "TCP port $p is in use. Choose another one."; done
@@ -1028,6 +1039,7 @@ manage() {
     echo "   4) Restart                   10) Test tunnel, protocols, filtering"
     echo "   5) Reset username, password  11) Backup"
     echo "   6) Domain and SSL            12) Uninstall"
+    echo "  13) Plan B: users through Iran or directly"
     echo "   0) Exit"
     echo
     a=$(ask "  Number: ")
@@ -1044,6 +1056,7 @@ manage() {
       10) (cmd_check) || true ;;
       11) (cmd_backup) || true ;;
       12) cmd_uninstall; return ;;
+      13) (cmd_route; cmd_route "$(ask "  both, iran or direct (Enter = no change): ")") || true ;;
       0 | q | "") return ;;
       *) echo "  Type a number from the list." ;;
     esac
@@ -1059,19 +1072,32 @@ cmd_menu() {
   [[ -t 0 ]] || { usage; exit 1; }
   if [[ -f $ETC/panel.json ]]; then manage; return; fi
   title "Alirewa VPN $VERSION"
-  echo "  Where is this server?"
+  case "$(country)" in
+    IR) ok "This server is in Iran"; cmd_iran; return ;;
+    "")
+      a=$(ask "  Is this server in Iran? [y/N]: ")
+      [[ ! $a =~ ^[Yy] ]] || { cmd_iran; return; } ;;
+    *) ok "This server is outside Iran" ;;
+  esac
   echo
-  echo "  1) Outside Iran, and I have an Iran server too (start here)"
-  echo "  2) In Iran"
-  echo "  3) Outside Iran, my only server"
+  echo "  How will users connect?"
+  echo
+  echo "  1) Directly to this server"
+  echo "  2) Through a server in Iran too (tunnel)"
   echo
   a=$(ask "  Number: ")
   case "$a" in
-    1) cmd_foreign ;;
-    2) cmd_iran ;;
-    3) cmd_foreign --single ;;
-    *) die "Type 1, 2 or 3." ;;
+    1) cmd_foreign --single ;;
+    2) cmd_foreign ;;
+    *) die "Type 1 or 2." ;;
   esac
+}
+
+country() { # two letters, or nothing when no service answers
+  local c
+  c=$(curl -4fsS -m 6 https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | sed -n 's/^loc=//p')
+  [[ $c =~ ^[A-Z]{2}$ ]] || c=$(curl -4fsS -m 6 https://ipinfo.io/country 2>/dev/null || true)
+  [[ ! $c =~ ^[A-Z]{2}$ ]] || echo "$c"
 }
 
 cmd_update() {
@@ -1135,6 +1161,26 @@ cmd_use() {
   echo "$1" >$ETC/mode
   if ! (apply_config); then echo "$old" >$ETC/mode; exit 1; fi
   ok "mode: $1"
+}
+
+cmd_server_ip() { # name ip [ip6] ; the panel calls this when a foreign server moved
+  iran_only
+  local port
+  [[ ${1:-} =~ ^[a-zA-Z0-9]+$ && -f $ETC/servers/$1.json ]] || die "No such server: ${1:-}"
+  valid_ip "${2:-}" || die "Use: Alirewa server-ip NAME IP"
+  port=$(py server-ip "$@")
+  [[ $port == 0 ]] || open_port "$port/tcp" "$2"
+  apply_config
+  ok "$1 is now at $2"
+}
+
+cmd_route() { # both | iran | direct
+  if [[ -n ${1:-} ]]; then panel_edit act route "mode=$1" || exit 1; fi
+  case "$(panel route)" in
+    iran) ok "Users connect through Iran" ;;
+    direct) ok "Users connect directly, Iran rests" ;;
+    *) ok "Users have both ways" ;;
+  esac
 }
 
 cmd_remove() {
@@ -1260,6 +1306,9 @@ main() {
       [[ -f $ETC/server.json ]] || die "This command is for the foreign server."
       [[ ${1:-} == none ]] || valid_ip "${1:-}" || die "Use: Alirewa iran-ip IP|none"
       py iran-ip "$1"; apply_config ;;
+    own-ip) [[ -f $ETC/server.json ]] || die "This command is for the foreign server."; py own-ip "$1" ;;
+    server-ip) cmd_server_ip "$@" ;;
+    route) cmd_route "$@" ;;
     site-run) cmd_site_run "$@" ;;
     site-stop) cmd_site_stop "$@" ;;
     docker-proxy) cmd_docker_proxy "$@" ;;

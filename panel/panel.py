@@ -56,7 +56,7 @@ PLAN = {"quota": 0, "expires": 0, "start": 0, "devices": 2, "wait": 0, "period":
 
 lock = threading.RLock()
 state = {}
-live = {"paths": [], "exit_ip": "", "checked": 0, "cert": None, "linked": None, "closed": [],
+live = {"paths": [], "exit_ip": "", "checked": 0, "cert": None, "dns": None, "ip6": None, "linked": None, "closed": [],
         "scan": {"at": 0, "ips": []},
         "test": {"at": 0, "running": False, "protocols": [], "sites": []}}
 TEST_SITES = [("youtube", "https://www.youtube.com/generate_204"), ("telegram", "https://web.telegram.org/"),
@@ -109,6 +109,7 @@ def load():
         for k, v in PLAN.items():
             p.setdefault(k, v)
     state.setdefault("label", {"text": "{user}", "at": 0})
+    state.setdefault("route", {"mode": "both", "at": 0})
 
 
 def hash_password(pw, salt=None):
@@ -158,7 +159,7 @@ def init(role, host, sni=""):
                  password={**hash_password(password), "user": "admin",
                                                   # a linked Iran server takes over the login of the foreign one
                                                   "at": 0 if role == "iran" and tunnel_servers() else now_ms()}, domain="", cdn=False, clean="",
-                 sites=[], people=[], testers=[], gone={}, remotes={}, label={"text": "{user}", "at": 0},
+                 sites=[], people=[], testers=[], gone={}, remotes={}, label={"text": "{user}", "at": 0}, route={"mode": "both", "at": 0},
                  exit="tunnel" if role == "iran" and tunnel_servers() else "direct")
     rp, rk = xray_keys("x25519")
     wp, wk = xray_keys("wg")
@@ -266,7 +267,23 @@ def new_person(name, wg_n):
 
 def everyone():
     """People who may connect now, plus the built-in account that the self-test connects with."""
-    return [p for p in state["people"] if allowed(p)] + state["testers"]
+    return ([] if resting() else [p for p in state["people"] if allowed(p)]) + state["testers"]
+
+
+# How users connect: through Iran, straight to the foreign servers, or both offered side by side.
+# One setting for all servers. Links never change with it, only what a subscription lists.
+ROUTES = ("both", "iran", "direct")
+
+
+def resting():
+    """True on an Iran server that carries nobody, because everyone connects directly."""
+    return state["role"] == "iran" and state["route"]["mode"] == "direct" and bool(tunnel_servers())
+
+
+def offered(found):
+    """The servers that belong to the chosen route. Never an empty list."""
+    mode = state["route"]["mode"]
+    return [x for x in found if mode == "both" or (x[0] == "iran") == (mode == "iran")] or found
 
 
 def person(pid):
@@ -294,7 +311,7 @@ def entry():
             "pbk": k["reality_pub"], "sid": k["sid"], "cert": k["cert_sha"], "ws_path": k["ws_path"],
             "ss": k["ss"], "wg_pub": k["wg_pub"], "on": [x for x in PROTOCOLS if enabled(x)],
             "cdn": state["cdn"], "clean": state["clean"], "panel": f"{public_url()}/{state['base']}/",
-            "country": country(), "wg_n": {p["id"]: p["wg_n"] for p in state["people"] + state["testers"]}}
+            "country": country(), "ip6": my_ipv6(), "wg_n": {p["id"]: p["wg_n"] for p in state["people"] + state["testers"]}}
 
 
 def links(p, e=None, label=""):
@@ -344,10 +361,10 @@ def entries():
     return sorted({**state["remotes"], my_id(): entry()}.items(), key=lambda x: (x[0] != "iran", x[0]))
 
 
-def all_links(p):
-    """[(server id, [(protocol, text)])]"""
+def all_links(p, chosen=False):
+    """[(server id, [(protocol, text)])], of every server or only of the chosen route."""
     found = entries()
-    return [(key, links(p, e, "" if len(found) == 1 else place(key, found))) for key, e in found]
+    return [(key, links(p, e, "" if len(found) == 1 else place(key, found))) for key, e in (offered(found) if chosen else found)]
 
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "countries.json"), encoding="utf-8") as _f:
@@ -447,7 +464,7 @@ def users_config():
 
 def routing():
     """Who is cut off comes first: this also stops connections that were opened before."""
-    off = [p["id"] for p in state["people"] if not allowed(p)] + sorted(state["gone"])[-500:]
+    off = [p["id"] for p in state["people"] if resting() or not allowed(p)] + sorted(state["gone"])[-500:]
     return {"domainStrategy": "AsIs", "rules": [
         *([{"user": off, "outboundTag": "block"}] if off else []),
         *({"user": [pid], "sourceIP": nets, "outboundTag": "block"} for pid, nets in sorted(extra_devices().items())),
@@ -810,7 +827,7 @@ def message(to=None):
         others = {k: {i: u["up"] + u["down"] for i, u in x["view"]["usage"].items()} for k, x in peers.items() if k != to}
         people = state["people"] + (state["testers"][:1] if state["role"] == "iran" else [])
         return {"people": [{k: p[k] for k in (*FIELDS, *NUMBERS, "on")} for p in people],
-                "gone": state["gone"], "password": state["password"], "label": state["label"], "entry": entry(), "view": view(),
+                "gone": state["gone"], "password": state["password"], "label": state["label"], "route": state["route"], "entry": entry(), "view": view(),
                 "others": others, "devices": all_devices(skip=to), "watch": time.time() - watched < 40}
 
 
@@ -843,6 +860,9 @@ def merge(msg, sender):
         if int(label["at"]) > state["label"]["at"] and "{user}" in str(label["text"]) and len(label["text"]) <= 60 and label["text"].isprintable():
             state["label"] = {"text": label["text"], "at": int(label["at"])}
             save()
+        route = msg.get("route") or {"mode": "", "at": 0}
+        if route["mode"] in ROUTES and int(route["at"]) > state["route"]["at"]:
+            state["route"], changed = {"mode": route["mode"], "at": int(route["at"])}, True
         pw = msg["password"]
         if int(pw["at"]) > state["password"].get("at", 0) and re.fullmatch("[0-9a-f]{32}", pw["salt"]) \
                 and re.fullmatch("[0-9a-f]{128}", pw["hash"]) and USER_RE.fullmatch(pw["user"]):
@@ -1090,8 +1110,15 @@ def check_cert():
         with socket.create_connection(("127.0.0.1", state["port"]), timeout=5) as raw, \
                 ssl.create_default_context().wrap_socket(raw, server_hostname=d):
             live["cert"] = True
+            if state.get("trusted") != d:  # from now on the links stay on this domain
+                state["trusted"] = d
     except OSError:
         live["cert"] = False
+
+
+def on_domain():
+    """Links use the domain once it had a certificate, also while the web server restarts or an address changes."""
+    return bool(state["domain"]) and (bool(live["cert"]) or state.get("trusted") == state["domain"])
 
 
 def watch_loop():
@@ -1107,7 +1134,8 @@ def monitor():
     n = 0
     while True:
         # every: number of 30-second ticks between runs
-        for job, every, first in ((collect_stats, 1, 0), (enforce, 1, 0), (check_cert, 2, 0), (probe, 2, 0),
+        for job, every, first in ((follow_address, 1, 0), (collect_stats, 1, 0), (count_traffic, 2, 0), (enforce, 1, 0),
+                                  (check_cert, 2, 0), (probe, 2, 0), (follow_servers, 1, 0), (check_dns, 4, 1),
                                   (keep_relays, 1, 0), (self_test, 720, 2),
                                   (fetch_apps, 20, 1), (find_country, 20, 0)):
             if n % every == first:
@@ -1119,6 +1147,141 @@ def monitor():
                     sys.stderr.write(f"{job.__name__}: {e}\n")
         n += 1
         time.sleep(30)
+
+
+def count_traffic():
+    """Bytes of this server per day, for the last 30 days. The counters of the kernel start again after a reboot."""
+    with open("/proc/net/dev") as f:
+        net = [x.replace(":", " ").split() for x in f.readlines()[2:]]
+    net = [x for x in net if not re.match(r"lo$|docker|veth|br-", x[0])]
+    now = [sum(int(x[1]) for x in net), sum(int(x[9]) for x in net)]
+    with lock:
+        t = state.setdefault("traffic", {"last": now, "days": {}})
+        day = t["days"].setdefault(time.strftime("%Y-%m-%d", time.gmtime()), [0, 0])
+        for i in (0, 1):
+            day[i] += now[i] - t["last"][i] if now[i] >= t["last"][i] else now[i]
+        t["last"] = now
+        for old in sorted(t["days"])[:-30]:
+            del t["days"][old]
+        save()
+
+
+def traffic():
+    t = state.get("traffic")
+    if not t or not t["days"]:
+        return None
+    return {"in": sum(d[0] for d in t["days"].values()), "out": sum(d[1] for d in t["days"].values()),
+            "since": min(t["days"]), "days": len(t["days"])}
+
+
+# --------------------------------------------------------- when an address changes
+#
+# The address of a server can be replaced at any time. Each server notices its own new address,
+# and the Iran server follows the foreign ones: over any path that still works, or by their domain.
+
+def local_addresses():
+    try:
+        return {a["local"] for x in json.loads(run(["ip", "-j", "address"], timeout=5)[1]) for a in x["addr_info"] if a["scope"] == "global"}
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError):
+        return set()
+
+
+def my_ipv6():
+    """The public IPv6 address of this server, or nothing. Sends no packet."""
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as c:
+            c.connect(("2606:4700:4700::1111", 443))
+            a = c.getsockname()[0]
+        return a if ipaddress.ip_address(a).is_global else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def find_address():
+    """The address the internet sees, or nothing while that is unknown."""
+    if state["host"] in local_addresses():
+        return state["host"]
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as c:
+            c.connect(("1.1.1.1", 443))
+            a = c.getsockname()[0]
+        if ipaddress.ip_address(a).is_global or not ipaddress.ip_address(state["host"]).is_global:
+            return a
+    except (OSError, ValueError):
+        return ""
+    if time.time() - live.get("asked", 0) < 300:  # behind a NAT only a website can tell
+        return ""
+    live["asked"] = time.time()
+    seen = set()
+    for url in ("https://api.ipify.org", "https://ipv4.icanhazip.com"):
+        out = run(["curl", "-4fsS", "-m", "8", "--noproxy", "*", url])[1].strip()
+        try:
+            seen.add(str(ipaddress.IPv4Address(out)))
+        except ValueError:
+            pass
+    return seen.pop() if len(seen) == 1 else ""
+
+
+def follow_address():
+    found = find_address()
+    if not found:
+        return
+    before = state.get("address")
+    if before == found and not state.get("moving"):
+        return
+    with lock:
+        # the first look only takes note: --public-ip may name an address that is not visible from here
+        if (before or state["host"] in local_addresses()) and found != state["host"]:
+            sys.stderr.write(f"this server moved from {state['host']} to {found}\n")
+            state["host"], state["address"], state["moving"] = found, found, True
+            save()
+        else:
+            state["address"] = found
+            save()
+        if not state.get("moving"):
+            return
+        if state["role"] == "foreign":
+            cli("own-ip", state["host"])
+        live["dns"] = None
+        commit(caddy=True)
+        state["moving"] = False  # only now, so that a failed step is tried again
+        save()
+    share()
+
+
+def follow_servers():
+    """Iran side: keep the tunnel pointed at foreign servers whose address changed."""
+    for s in tunnel_servers():
+        name, e = s["name"], state["remotes"].get(s["name"], {})
+        ip, ip6, seen = s["ip"], s.get("ip6", ""), peers.get(s["name"])
+        down = live["checked"] and all(p["ms"] is None for p in live["paths"] if p["server"] == name)
+        if seen and time.time() - seen["at"] < 75:
+            ip, ip6 = e.get("host", ip), e.get("ip6") or ip6
+        elif down and e.get("domain") and not e.get("cdn"):
+            # an address it already left is an old DNS answer
+            new = {a for a in lookup(e["domain"]) | public_dns(e["domain"], direct=True) if ":" not in a} - {ip, *s.get("was", [])}
+            ip = new.pop() if len(new) == 1 else ip
+        if (ip, ip6) != (s["ip"], s.get("ip6", "")):
+            sys.stderr.write(f"{name} moved from {s['ip']} to {ip}\n")
+            cli("server-ip", name, str(ipaddress.ip_address(ip)), str(ipaddress.IPv6Address(ip6)) if ip6 else "none")
+            probe()
+
+
+def lookup(domain):
+    try:
+        return {a[4][0] for a in socket.getaddrinfo(domain, 80, type=socket.SOCK_STREAM)}
+    except OSError:
+        return set()
+
+
+def check_dns():
+    """False while the domain of this server still points to another address."""
+    d = state["domain"]
+    if not d or state["cdn"]:
+        live["dns"] = None
+    else:
+        found = lookup(d)
+        live["dns"] = state["host"] in found or state["host"] in (public := public_dns(d)) or (None if not found | public else False)
 
 
 sample = {"at": 0.0}
@@ -1168,7 +1331,7 @@ def single():
 
 
 def public_url():
-    host = state["domain"] if state["domain"] and live["cert"] else state["host"]
+    host = state["domain"] if on_domain() else state["host"]
     return f"https://{host}:{state['port']}"
 
 
@@ -1216,7 +1379,7 @@ def view():
     return {
         "id": my_id(), "role": state["role"], "host": state["host"], "panel": f"{public_url()}/{state['base']}/",
         "pages": f"{public_url()}/u/", "domain": state["domain"], "cdn": state["cdn"], "clean": state["clean"],
-        "cert": live["cert"], "sni": state["keys"]["sni"], "sites": [{**s, "state": site_state(s)} for s in state["sites"]],
+        "cert": live["cert"], "trusted": on_domain(), "dns": live["dns"], "traffic": traffic(), "sni": state["keys"]["sni"], "sites": [{**s, "state": site_state(s)} for s in state["sites"]],
         "version": version(), "single": single(), "country": country(), "job": job_state("alirewa-job"), "machine": machine(),
         "tunnel": {"mode": tunnel_mode(), "paths": live["paths"], "exit_ip": live["exit_ip"],
                    "checked": live["checked"], "linked": live["linked"], "exit": state["exit"],
@@ -1246,7 +1409,7 @@ def overview():
         s["place"] = COUNTRIES.get(s["country"])
     servers.sort(key=lambda s: (s["role"] != "iran", s["id"]))
     found = all_devices()
-    return {"me": my_id(), "user": state["password"]["user"], "label": state["label"]["text"], "servers": servers, "ports": {k: {"port": p, "net": n} for k, (p, n) in PROTOCOLS.items()},
+    return {"me": my_id(), "user": state["password"]["user"], "route": state["route"]["mode"], "label": state["label"]["text"], "servers": servers, "ports": {k: {"port": p, "net": n} for k, (p, n) in PROTOCOLS.items()},
             "apps": {k: [{"name": a["name"], "icon": a["icon"], **app_links(a)} for a in v] for k, v in APPS.items()},
             "people": [{"id": p["id"], "name": p["name"], "on": p["on"], "token": p["token"],
                         "used": used(p), "quota": p["quota"], "expires": p["expires"], "active": allowed(p),
@@ -1272,9 +1435,9 @@ def clean_domain(value):
     return d
 
 
-def public_dns(domain):
+def public_dns(domain, direct=False):
     """What the big public resolvers say. The one of this server can be hours behind after a change."""
-    proxy, found = ["-x", f"socks5h://127.0.0.1:{SOCKS}"] if tunnel_servers() else [], set()
+    proxy, found = ["-x", f"socks5h://127.0.0.1:{SOCKS}"] if tunnel_servers() and not direct else [], set()
     for url in ("https://dns.google/resolve", "https://cloudflare-dns.com/dns-query"):
         out = run(["curl", "-fsS", "-m", "6", *proxy, "-H", "accept: application/dns-json", f"{url}?name={domain}&type=A"])[1]
         try:
@@ -1286,10 +1449,7 @@ def public_dns(domain):
 
 def require_dns(domain, cdn=CLOUDFLARE):
     """The domain must point here, or to a CDN in front of us. Returns True for a CDN."""
-    try:
-        found = {a[4][0] for a in socket.getaddrinfo(domain, 80, type=socket.SOCK_STREAM)}
-    except OSError:
-        found = set()
+    found = lookup(domain)
     if state["host"] not in found:
         public = public_dns(domain)
         found = public if state["host"] in public else found or public
@@ -1352,6 +1512,18 @@ def act_label(b):
                    "The template needs {user} and at most 60 letters. Example: @Alirewa - {user}")
     state["label"] = {"text": text, "at": now_ms()}
     save()
+    share()
+
+
+def act_route(b):
+    """Plan B: move everyone between the Iran server and the direct way. Their links stay the same."""
+    mode = b.get("mode")
+    if mode not in ROUTES:
+        raise Fail("این گزینه اینجا کاربرد نداره.", "Use both, iran or direct.")
+    if mode != "both" and not state["remotes"]:
+        raise Fail("برای این کار هم سرور ایران لازمه هم سرور خارج.", "This needs an Iran server and a foreign server.")
+    state["route"] = {"mode": mode, "at": now_ms()}
+    commit()
     share()
 
 
@@ -1693,7 +1865,7 @@ def act_scan(b):
 
 ACTIONS = {
     "people/add": act_people_add, "people/toggle": act_people_toggle, "people/edit": act_people_edit,
-    "people/delete": act_people_delete, "label": act_label,
+    "people/delete": act_people_delete, "label": act_label, "route": act_route,
     "protocol": act_protocol, "sni": act_sni, "domain": act_domain, "clean": act_clean,
     "sites/add": act_site_add, "sites/delete": act_site_delete, "service": act_service, "tunnel/use": act_tunnel_use, "tunnel/open": act_tunnel_open,
     "tunnel/add": act_tunnel_add, "tunnel/remove": act_tunnel_remove, "tunnel/exit": act_exit,
@@ -1830,7 +2002,7 @@ def days_left(p):
 
 def sub_url(p):
     """Apps refuse a self-signed address, so a subscription needs a domain with a certificate."""
-    return f"{public_url()}/u/{p['token']}/sub" if state["domain"] and live["cert"] else ""
+    return f"{public_url()}/u/{p['token']}/sub" if on_domain() else ""
 
 
 def status_line(p):
@@ -1846,14 +2018,14 @@ def subscription(p):
     out = [f"vless://{'0' * 8}-0000-4000-a000-{'0' * 12}@127.0.0.1:1?encryption=none&security=none&type=tcp"
            f"#{quote(status_line(p), safe='')}"]
     if allowed(p):
-        out += [t for _, found in all_links(p) for k, t in found if k != "wireguard"]
+        out += [t for _, found in all_links(p, True) for k, t in found if k != "wireguard"]
     return "\n".join(out)
 
 
 def clash(p):
     """The same servers for Clash (mihomo) apps. JSON is valid YAML."""
     proxies, found = [], entries()
-    for key, e in found if allowed(p) else []:
+    for key, e in offered(found) if allowed(p) else []:
         where = place(key, found)
         host = e["host"] if e["cdn"] or not e["domain"] else e["domain"]
         for x in e["on"]:
@@ -1937,7 +2109,7 @@ def person_page(p, lang):
     days = p["wait"] or days_left(p)
     usage += tile("clock", w["time"], w["nolimit"] if days is None else w["days"].format(str(days).translate(fa)))
     over = "" if allowed(p) else f'<p class="callout callout--warn">{w["over"]}</p>'
-    found = all_links(p)
+    found = all_links(p, True)
     url = sub or "\n".join(t for _, items in found for k, t in items if k != "wireguard")
     copy = (f'<button class="btn{{}}" type="button" data-icon="copy" data-copy="{html.escape(url)}">{w["subcopy"] if sub else w["copyall"]}</button>')
     guides = ""
@@ -2087,7 +2259,7 @@ class Handler(BaseHTTPRequestHandler):
         if not p or not p["on"]:
             return self.reply(404, "404")
         if rest == "":
-            lang = "en" if urlsplit(self.path).query == "lang=en" else "fa"
+            lang = "en" if urlsplit(self.path).query == "lang=en" else "fa"  # the people are mostly in Iran
             return self.reply(200, person_page(p, lang), "text/html")
         if rest == "/me":  # the page asks: does this device reach us through the VPN?
             own = {state["host"], live["exit_ip"], "127.0.0.1"} - {""}
@@ -2240,6 +2412,9 @@ def main():
     elif cmd == "host":
         load()
         print(state["host"])
+    elif cmd == "route":
+        load()
+        print(state["route"]["mode"])
     elif cmd in ("url", "urls"):  # this panel, or the panels of all linked servers
         load()
         check_cert()

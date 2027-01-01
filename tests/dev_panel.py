@@ -13,7 +13,7 @@ P.self_test = P.act_scan = lambda *a: time.sleep(1)
 P.run = lambda *a, **k: (0, "sample log line\n" * 5, "")
 P.job_state = lambda unit: ""
 P.start_job = lambda *a: None
-P.version = lambda: "0.4.1"
+P.version = lambda: "0.5.0"
 P.api = lambda *a, stdin=None: None
 P.APP = root
 P.SITES = P.ETC + "/sites"
@@ -42,8 +42,9 @@ def build(r, host):
         P.state.update(domain="de.example.com", cdn=True, clean="104.17.3.9")
         P.live.update(linked=["reality", "xhttp"], closed=[2054], cert=True)
     P.live["scan"] = {"at": 1, "ips": [{"ip": "104.17.3.9", "ms": 61}, {"ip": "172.66.1.20", "ms": 74}]} if r == "iran" else {"at": 0, "ips": []}
+    P.state["traffic"] = {"last": [0, 0], "days": {"2026-12-20": [int(6.1e10), int(6.4e10)]}}
     P.live["test"] = {"running": False, "at": int(time.time()) - 600, "sites": [{"key": k, "direct": r != "iran", "vpn": True} for k, _ in P.TEST_SITES],
-                      "protocols": [{"from": P.my_id(), "key": x, "ms": None if x == "hysteria" and r == "iran" else 90} for x in P.entry()["on"]]}
+                      "protocols": [{"from": P.my_id(), "key": x, "ms": None if x == "hysteria" and r == "iran" else 90} for x in P.entry()["on"]] + ([{"from": "main", "key": x, "ms": 210 if x == "shadowsocks" else None} for x in P.PROTOCOLS] if r == "iran" else [])}
 
 
 single, role = role == "single", role.replace("single", "foreign")
@@ -83,6 +84,7 @@ if os.environ.get("ALIREWA_FETCH"):  # real versions from GitHub
     P.tunnel_servers, P.run = keep, lambda *a, **k: (0, "sample log line\n" * 5, "")
 P.state["password"] = {**P.hash_password("preview-only"), "user": "admin", "at": 1}
 P.state["base"] = "dev"
+P.live["dns"] = False
 P.state["label"] = {"text": "@Alirewa - {user}", "at": 1}
 P.save()
 P.qr_svg = lambda t: b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M1 1h3v3H1zM5 1h3v3H5zM1 5h3v3H1z"/></svg>'
