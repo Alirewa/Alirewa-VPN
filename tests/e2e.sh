@@ -263,7 +263,7 @@ rings() { curl -fsS -m 6 -x "socks5h://127.0.0.1:241$1" -o /dev/null https://www
 seen_as() { api_is "$1" "sorted((x['ip'], x['ok']) for p in d['people'] if p['id'] == '$BID' for x in p['devices']) == $2"; }
 phone 1 iran shadowsocks; check "first phone connects" soon rings 1
 sleep 3
-phone 2 iran reality; check "second phone connects" soon rings 2
+phone 2 iran hysteria; check "second phone connects" soon rings 2
 check "both are listed with their address" soon seen_as iran "[('10.9.11.1', True), ('10.9.12.1', True)]"
 check "the foreign panel shows them too" soon seen_as foreign "[('10.9.11.1', True), ('10.9.12.1', True)]"
 phone 3 main hysteria
