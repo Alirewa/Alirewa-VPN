@@ -15,12 +15,13 @@ in_m() { # machine cmd...
 }
 check() { # description cmd...
   local d=$1; shift
-  if "$@" >/tmp/out 2>&1; then echo "PASS  $d"; grep "back after" /tmp/out || true; else echo "FAIL  $d"; sed 's/^/      /' /tmp/out | tail -20; fails=$((fails + 1)); fi
+  if [[ $(type -t "$1") == function ]]; then "$@"; else timeout 300 "$@"; fi >/tmp/out 2>&1 </dev/null && rc=0 || rc=1
+  if ((rc == 0)); then echo "PASS  $d"; grep "back after" /tmp/out || true; else echo "FAIL  $d"; sed 's/^/      /' /tmp/out | tail -20; fails=$((fails + 1)); fi
 }
 not() { ! "$@"; }
-AT=alirewa-tunnel
+AT=Alirewa
 net() { in_m iran curl -fsS -m 8 -x socks5h://127.0.0.1:2080 -o /dev/null https://www.gstatic.com/generate_204; }
-path_state() { in_m iran $AT test | grep "t-main-$1 " | grep -q "$2"; }
+path_state() { in_m iran $AT test tunnel | grep "t-main-$1 " | grep -q "$2"; }
 
 setup() {
   # apt-get download cache is fast on the runner; one base tree is copied twice
@@ -61,8 +62,9 @@ recovers() { # seconds until the auto path works again
 setup
 check "iran has no direct internet" not in_m iran curl -fsS -m 5 https://github.com -o /dev/null
 check "foreign install" in_m foreign bash /root/repo/install.sh foreign --iran-ip $I --public-ip $F
-check "foreign refuses silent reinstall" not in_m foreign bash /root/repo/install.sh foreign --iran-ip $I --public-ip $F
 TOKEN=$(in_m foreign $AT token)
+check "running the installer again only updates" in_m foreign bash /root/repo/install.sh foreign --iran-ip $I --public-ip $F
+check "the token survives a second install" test "$TOKEN" = "$(in_m foreign $AT token)"
 cp "$REPO/install.sh" /srv/iran/root/
 check "iran install without files fails cleanly" not in_m iran bash /root/install.sh iran --token "$TOKEN"
 tar xzf /srv/foreign/opt/alirewa-tunnel/bundle.tar.gz -C /srv/iran/root
@@ -70,7 +72,7 @@ check "iran rejects a broken token" not in_m iran bash /root/alirewa/install.sh 
 check "iran install from the offline bundle" in_m iran bash /root/alirewa/install.sh iran --token "$TOKEN"
 grep -q 'Panel: .*https://10.9.2.2:2096/' /tmp/out && echo "PASS  installer prints the panel link" || { echo "FAIL  panel link"; fails=$((fails+1)); }
 sleep 15
-in_m iran $AT test || true
+in_m iran $AT test tunnel || true
 for m in reality xhttp hysteria reverse; do check "path $m works" path_state $m OK; done
 check "auto mode reaches the internet" net
 check "HTTP proxy works on the same port" in_m iran curl -fsS -m 8 -x http://127.0.0.1:2080 -o /dev/null https://api.github.com/zen
@@ -102,57 +104,94 @@ for m in foreign iran; do
 cat >/srv/$m/root/api.sh <<'SH'
 #!/bin/bash
 # api.sh PATH [JSON]  -> prints the JSON answer, fails on HTTP errors
-U=$(alirewa-tunnel link); J=/root/jar
-if [ "$1" = login ]; then P=$2; set -- login "{\"password\":\"$P\"}"; fi
+U=$(Alirewa link); J=/root/jar
+if [ "$1" = login ]; then set -- login "{\"user\":\"$2\",\"password\":\"$3\"}"; fi
 if [ -n "${2:-}" ]; then curl -ksS --fail-with-body -m 120 -b $J -c $J -H 'X-Panel: 1' -d "$2" "${U}api/$1"
 else curl -ksS --fail-with-body -m 30 -b $J "${U}api/$1"; fi
 SH
 chmod +x /srv/$m/root/api.sh
 done
 api() { local m=$1; shift; in_m "$m" /root/api.sh "$@"; }
-jq_() { python3 -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if ($1) else (print(json.dumps(d)[:900]) or 1))"; }
-api_is() { local m=$1 p=$2 e=$3; api "$m" "$p" | jq_ "$e"; }
-all_ok() { in_m "$1" $AT check | tee /tmp/check; grep -q OK /tmp/check && ! grep -q DOWN /tmp/check; }
+jq_() { python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+S={s['id']:s for s in d.get('servers',[])}
+names=[p['name'] for p in d.get('people',[])]
+sys.exit(0 if ($1) else (print(json.dumps(d)[:900]) or 1))"; }
+api_is() { local m=$1 e=$2; api "$m" state | jq_ "$e"; }
+soon() { local _; for _ in $(seq 15); do if "$@" >/tmp/soon 2>&1; then return 0; fi; sleep 2; done; cat /tmp/soon; return 1; }
+all_ok() { in_m "$1" $AT test >/tmp/check; cat /tmp/check; grep -q OK /tmp/check && ! grep -qE ' (DOWN|FAIL)' /tmp/check; }
+PW=family-pass-1
 
 check "panel needs a login" not api iran state
-check "wrong password refused" not api iran login nope
-for m in foreign iran; do P=$(in_m $m $AT password); check "$m panel login" api $m login "$P"; done
-check "post without the panel header refused" not in_m iran bash -c 'curl -kfsS -b /root/jar -d "{}" "$(alirewa-tunnel link)api/people/add"'
+check "wrong password refused" not api iran login admin nope
+check "reset username and password" in_m foreign $AT reset boss $PW
+check "old username refused" not api foreign login admin $PW
+check "foreign panel login" api foreign login boss $PW
+check "the same login reaches the iran panel" soon api iran login boss $PW
+check "post without the panel header refused" not in_m iran bash -c 'curl -kfsS -b /root/jar -d "{}" "$(Alirewa link)api/people/add"'
 check "services run" in_m iran $AT status
 check "foreign: every protocol connects" all_ok foreign
-for x in reality hysteria shadowsocks wireguard; do check "foreign tested $x" grep -q "here-$x OK" /tmp/check; done
-for _ in $(seq 20); do api_is iran state "d['people'][0]['groups'][1:]" >/dev/null 2>&1 && break; sleep 3; done
-check "family list synced to the foreign server" api_is foreign state "any(p['synced'] for p in d['people'])"
-check "iran page has direct links too" api_is iran state "len(d['people'][0]['groups']) == 2"
+for x in reality hysteria shadowsocks wireguard; do check "foreign tested $x" grep -q "main-$x OK" /tmp/check; done
+check "the two panels are linked" soon api_is iran "S['main']['online'] and S['iran']['online']"
+check "foreign panel shows the iran server live" soon api_is foreign "S['iran']['online'] and S['iran']['tunnel']['exit_ip'] and S['iran']['machine']['ram']"
+check "first person came over from the foreign server" api_is iran "len(names) == 1"
+check "both ways in every list of links" api_is foreign "[g['from'] for g in d['people'][0]['groups']] == ['iran', 'main']"
 check "iran: every protocol connects, both ways" all_ok iran
-for x in here-hysteria here-shadowsocks here-wireguard main-reality main-hysteria main-shadowsocks main-wireguard; do check "iran tested $x" grep -q "$x OK" /tmp/check; done
-cat /tmp/check
+for x in iran-hysteria iran-shadowsocks iran-wireguard main-reality main-hysteria main-shadowsocks main-wireguard; do check "iran tested $x" grep -q "$x OK" /tmp/check; done
 check "filtered site opens only with the vpn" grep -q "direct=False vpn=True" /tmp/check
-check "foreign panel sees the tunnel" api_is foreign state "d['tunnel']['linked'] and 'reality' in d['tunnel']['linked'] and 'reverse' in d['tunnel']['linked']"
-check "add a person" api iran people/add '{"name":"مامان <b>"}'
-sleep 6
-check "new person reaches the foreign server" api_is foreign state "any('مامان' in p['name'] for p in d['people'])"
-check "duplicate name refused" not api iran people/add '{"name":"مامان <b>"}'
-PAGE=$(api iran state | python3 -c "import json,sys; print(json.load(sys.stdin)['people'][1]['page'])")
-check "family page opens and is escaped" bash -c "curl -kfsS '$PAGE' | grep -q 'مامان &lt;b&gt;'"
-check "family page says vpn or not" bash -c "curl -kfsS '$PAGE/me' | grep -q vpn"
-check "QR code" bash -c "curl -kfsS '$PAGE/here/wireguard.svg' | grep -q '<svg'"
-check "wireguard file" bash -c "curl -kfsS '$PAGE/here/alirewa.conf' | grep -q PrivateKey"
-check "same page works on the foreign server" bash -c "curl -kfsS '${PAGE/$I/$F}' >/dev/null"
-check "sync is not reachable from outside" not curl -kfsS -H 'X-Panel: 1' -d '{"secret":"x","people":[]}' "https://$F:2096/sync"
-ID=$(api iran state | python3 -c "import json,sys; print(json.load(sys.stdin)['people'][1]['id'])")
-check "delete a person" api iran people/delete "{\"id\":\"$ID\"}"
-check "deleted page is gone" not curl -kfsS "$PAGE"
-check "domain with wrong DNS refused" not api iran domain '{"domain":"example.com"}'
-check "switch to direct" api iran tunnel/exit '{"exit":"direct"}'
-in_m iran $AT check >/tmp/check || true
+check "foreign panel sees the tunnel paths" api_is foreign "'reality' in S['main']['tunnel']['linked'] and 'reverse' in S['main']['tunnel']['linked']"
+
+echo "--- one system, two panels"
+check "add a person on iran" api iran people/add '{"name":"مامان <b>"}'
+check "appears on foreign" soon api_is foreign "'مامان <b>' in names"
+check "add a person on foreign" api foreign people/add '{"name":"بابا"}'
+check "appears on iran" soon api_is iran "'بابا' in names"
+check "duplicate name refused" not api iran people/add '{"name":"بابا"}'
+check "foreign panel switches the iran server to direct" api foreign tunnel/exit '{"server":"iran","exit":"direct"}'
+check "iran is direct" soon api_is iran "S['iran']['tunnel']['exit'] == 'direct'"
+in_m iran $AT test >/tmp/check || true
 check "direct mode does not open filtered sites" not grep -q "vpn=True" /tmp/check
-check "switch back to tunnel" api iran tunnel/exit '{"exit":"tunnel"}'
+check "switch back from the foreign panel" api foreign tunnel/exit '{"server":"iran","exit":"tunnel"}'
+check "pin a path from the foreign panel" api foreign tunnel/use '{"server":"iran","path":"t-main-xhttp"}'
+check "path is pinned" soon api_is iran "S['iran']['tunnel']['mode'] == 't-main-xhttp'"
+check "back to automatic" api iran tunnel/use '{"path":"auto"}'
+check "iran panel turns a foreign protocol off" soon api iran protocol '{"server":"main","key":"shadowsocks"}'
+check "it is off" soon api_is foreign "not S['main']['protocols']['shadowsocks']['on']"
+check "and on again" soon api iran protocol '{"server":"main","key":"shadowsocks"}'
+check "test the iran server from the foreign panel" soon api foreign test '{"server":"iran"}'
+check "disguise site is checked" not api foreign sni '{"sni":"nothing.invalid"}'
+check "disguise site changes" api foreign sni '{"sni":"www.nvidia.com"}'
+
+PAGE=$(api iran state | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['servers'][0]['pages']+[p for p in d['people'] if '<b>' in p['name']][0]['token'])")
+check "family page opens and is escaped" bash -c "curl -kfsS '$PAGE' | grep -q 'مامان &lt;b&gt;'"
+check "family page in English" bash -c "curl -kfsS '$PAGE?lang=en' | grep -q 'Ways to connect'"
+check "family page says vpn or not" bash -c "curl -kfsS '$PAGE/me' | grep -q vpn"
+check "QR code" bash -c "curl -kfsS '$PAGE/iran/wireguard.svg' | grep -q '<svg'"
+check "wireguard file" bash -c "curl -kfsS '$PAGE/main/alirewa.conf' | grep -q PrivateKey"
+check "subscription has every link" bash -c "curl -kfsS '$PAGE/sub' | base64 -d | grep -c : | grep -qE '^[67]$'"
+check "same page works on the foreign server" curl -kfsS -o /dev/null "${PAGE/$I/$F}"
+check "panel link is not reachable from outside" not curl -kfsS -d '{"secret":"x","people":[]}' "https://$F:2096/sync"
+ID=$(api iran state | python3 -c "import json,sys; print([p['id'] for p in json.load(sys.stdin)['people'] if '<b>' in p['name']][0])")
+check "delete a person on foreign" api foreign people/delete "{\"id\":\"$ID\"}"
+check "gone on iran too" soon not curl -kfsS "$PAGE"
+
+echo "--- tunnel cut: each panel keeps working alone"
+cut -i ve-iran -o ve-foreign; cut -i ve-foreign -o ve-iran
+check "iran panel answers during the cut" api iran people/add '{"name":"Sara"}'
+check "foreign panel answers during the cut" api foreign people/add '{"name":"Reza"}'
+heal
+both() { api_is iran "'Sara' in names and 'Reza' in names" && api_is foreign "'Sara' in names and 'Reza' in names"; }
+for _ in $(seq 40); do both >/dev/null 2>&1 && break; sleep 2; done
+check "lists merged" both
+
+echo "--- sites, domain, command"
+check "domain with wrong DNS refused" not api iran domain '{"domain":"example.com"}'
 check "site on a domain is proxied" in_m iran bash -c '
   echo "10.9.2.2 site.test" >>/etc/hosts; mkdir -p /tmp/w; echo hello-site >/tmp/w/index.html
-  (cd /tmp/w; setsid python3 -m http.server 3001 --bind 127.0.0.1 >/dev/null 2>&1 &) ; sleep 1
+  systemd-run -q --unit=site -p WorkingDirectory=/tmp/w python3 -m http.server 3001 --bind 127.0.0.1; sleep 1
   /root/api.sh sites/add "{\"domain\":\"site.test\",\"port\":3001}" >/dev/null && grep -q "site.test {" /etc/caddy/Caddyfile && curl -sI http://site.test/ | grep -qi "location: https://site.test"'
-# WebSocket path: domain set by hand because a real certificate needs a real domain
+# WebSocket path: the domain is set by hand because a real certificate needs a real domain
 check "websocket connects" in_m iran bash -c '
   cd /etc/alirewa-tunnel; cp panel.json /root/p.bak; systemctl stop alirewa-panel
   python3 - <<PY
@@ -162,20 +201,34 @@ json.dump({"inbounds": [{"listen": "127.0.0.1", "port": 2400, "protocol": "socks
   "settings": {"address": "127.0.0.1", "port": 2094, "id": d["testers"][0]["uuid"], "encryption": "none"},
   "streamSettings": {"network": "ws", "wsSettings": {"path": d["keys"]["ws_path"]}}}]}, open("/tmp/ws.json", "w"))
 PY
-  python3 -I /opt/alirewa-tunnel/panel/panel.py apply && (setsid /opt/alirewa-tunnel/xray run -c /tmp/ws.json >/tmp/ws.log 2>&1 &); sleep 3
-  curl -fsS -m 10 -x socks5h://127.0.0.1:2400 -o /dev/null https://www.gstatic.com/generate_204 || { cat /tmp/ws.log; exit 1; }
-  pkill -f ws.json; cp /root/p.bak panel.json; python3 -I /opt/alirewa-tunnel/panel/panel.py apply; systemctl start alirewa-panel'
-P=$(in_m iran $AT password); sleep 2; api iran login "$P" >/dev/null
+  python3 -I /opt/alirewa-tunnel/panel/panel.py apply; systemd-run -q --unit=ws /opt/alirewa-tunnel/xray run -c /tmp/ws.json; sleep 3
+  curl -fsS -m 10 -x socks5h://127.0.0.1:2400 -o /dev/null https://www.gstatic.com/generate_204; rc=$?
+  systemctl stop ws; cp /root/p.bak panel.json; python3 -I /opt/alirewa-tunnel/panel/panel.py apply; systemctl start alirewa-panel; exit $rc'
+check "numbered menu opens" bash -c "$(declare -f in_m); printf '1\n8\n0\n' | in_m iran Alirewa >/tmp/menu; cat /tmp/menu; grep -q '9) Update' /tmp/menu && grep -q 'BBR' /tmp/menu && grep -q 'exit IP' /tmp/menu"
+check "backup" in_m iran $AT backup
+check "stop" in_m iran $AT stop
+check "stopped" not in_m iran systemctl is-active alirewa-panel
+check "start" in_m iran $AT start
+check "update keeps people" in_m iran bash /root/alirewa/install.sh
+sleep 3
+check "login again" api iran login boss $PW
+check "people are still there" api_is iran "'Sara' in names and 'بابا' in names"
+check "restore a backup" in_m iran bash -c 'Alirewa restore /root/alirewa-backup-*.tar.gz'
+sleep 2; api iran login boss $PW >/dev/null
+
+echo "--- one server only"
 check "remove the foreign server" api iran tunnel/remove '{"name":"main"}'
-check "iran keeps working alone" api_is iran state "d['tunnel']['exit'] == 'direct' and not d['tunnel']['servers']"
+check "iran keeps working alone" api_is iran "S['iran']['tunnel']['exit'] == 'direct' and list(S) == ['iran']"
 check "add it back from the panel" api iran tunnel/add "{\"token\":\"$TOKEN\"}"
 check "tunnel is back" recovers
 in_m iran systemctl stop alirewa-tunnel alirewa-users alirewa-panel
 check "foreign works without iran" all_ok foreign
-in_m iran systemctl start alirewa-tunnel alirewa-users alirewa-panel; sleep 20
+check "foreign forgets the iran server" api foreign tunnel/forget '{}'
+check "only foreign is left" api_is foreign "list(S) == ['main']"
+in_m iran systemctl start alirewa-tunnel alirewa-users alirewa-panel
+check "iran comes back by itself" soon api_is foreign "S['iran']['online']"
 echo "memory (bytes):"; for m in foreign iran; do for u in alirewa-tunnel alirewa-users alirewa-panel caddy; do echo "  $m $u $(in_m $m systemctl show -p MemoryCurrent --value $u)"; done; done
-check "update keeps people" bash -c "$(declare -f in_m); in_m iran bash /root/alirewa/install.sh update"
-check "logs clean of tracebacks" not bash -c "$(declare -f in_m); in_m iran journalctl -u alirewa-panel --no-pager | grep -A8 Traceback"
+check "no panel crashes" not bash -c "$(declare -f in_m); { in_m iran journalctl -u alirewa-panel --no-pager; in_m foreign journalctl -u alirewa-panel --no-pager; } | grep -A8 -E 'Traceback|Error'"
 fi
 
 if [[ $PART == ops || $PART == all ]]; then
@@ -198,7 +251,7 @@ PY
 )
 check "add a second server" in_m iran $AT add "$T2"
 sleep 3
-check "second server path works" bash -c "$(declare -f in_m); in_m iran $AT test | grep 't-backup-reality ' | grep -q OK"
+check "second server path works" bash -c "$(declare -f in_m); in_m iran $AT test tunnel | grep 't-backup-reality ' | grep -q OK"
 check "remove the second server" in_m iran $AT remove backup
 check "first server still works" recovers
 check "100 MB download" in_m iran curl -fsS -m 60 -x socks5h://127.0.0.1:2080 -o /dev/null "http://cachefly.cachefly.net/100mb.test"
