@@ -192,6 +192,9 @@ SOCKOPT = {"tcpKeepAliveIdle": 30, "tcpKeepAliveInterval": 15, "tcpUserTimeout":
 LOG = {"loglevel": "warning", "access": "none"}
 POLICY = {"levels": {"0": {"handshake": 8, "connIdle": 600}}}
 
+BLOCK = {"tag": "block", "protocol": "freedom",
+         "settings": {"firewall": [{"action": "block", "delay": 0, "logLevel": "none"}]}}
+
 def reality_server(t, network="raw"):
     s = {"network": network, "security": "reality", "sockopt": SOCKOPT,
          "realitySettings": {"target": t["sni"] + ":443", "serverNames": [t["sni"]],
@@ -241,8 +244,11 @@ def foreign(s):
                      {"certificateFile": ETC + "/cert.pem", "keyFile": ETC + "/key.pem"}]}}},
         ],
         "outbounds": [
-            {"tag": "direct", "protocol": "freedom"},
-            {"tag": "block", "protocol": "blackhole"},
+            # Xray blocks everything that arrives through a reverse link unless a rule
+            # allows it. Public targets are allowed, private ranges stay blocked.
+            {"tag": "direct", "protocol": "freedom", "settings": {"firewall": [
+                {"action": "block", "ip": ["geoip:private"]}, {"action": "allow"}]}},
+            BLOCK,
             {"tag": "reverse-link", "protocol": "vless",
              "settings": {"address": s["iran_ip"], "port": s["p_reverse"], "id": s["ruuid"],
                           "encryption": "none", "flow": "xtls-rprx-vision",
@@ -319,8 +325,7 @@ def iran():
     return {
         "log": LOG, "policy": POLICY, "inbounds": inb,
         # "block" is first on purpose: if nothing matches, traffic must not leak out directly.
-        "outbounds": [{"tag": "block", "protocol": "blackhole"},
-                      {"tag": "direct", "protocol": "freedom"}] + out,
+        "outbounds": [BLOCK, {"tag": "direct", "protocol": "freedom"}] + out,
         "routing": {"domainStrategy": "AsIs", "rules": rules, "balancers": [
             {"tag": "auto", "selector": ["t-"], "strategy": {"type": "leastPing"}}]},
         "observatory": {"subjectSelector": ["t-"], "probeInterval": "15s", "enableConcurrency": True,
