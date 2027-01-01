@@ -31,6 +31,7 @@ def build(r, host):
     P.tunnel_servers = lambda: servers if r == "iran" else []
     P.machine = lambda: dict(zip(("cpu", "ram", "disk"), load[r]), rx=2.4e6, tx=3.1e5, ram_total=2.1e9, disk_total=3.2e10, uptime=4e5)
     P.init(r, host)
+    P.state["country"] = {"code": "DE", "host": P.state["host"], "at": int(time.time())}
     P.state["keys"]["sni"] = "www.digikala.com" if r == "iran" else "www.samsung.com"
     P.live.update(exit_ip="", paths=[], linked=None, closed=[])
     if r == "iran":
@@ -71,6 +72,10 @@ P.online.update({me["id"]: {"5.120.33.0/24": [int(time.time()) - 5400, soon, "5.
 if single:
     P.state["remotes"] = {}
     P.peers.clear()
+P.releases.update({  # a fixed sample, so the preview works offline
+    "2dust/v2rayNG": {"tag": "2.3.15", "files": ["v2rayNG_2.3.15_universal.apk"], "at": 0},
+    "2dust/v2rayN": {"tag": "7.25.6", "files": ["v2rayN-windows-64.zip", "v2rayN-macos-arm64.dmg", "v2rayN-macos-64.dmg"], "at": 0},
+    "hiddify/hiddify-app": {"tag": "v6.4.0", "files": ["Hiddify-Android-universal.apk", "Hiddify-Windows-Setup-x64.exe", "Hiddify-MacOS.dmg"], "at": 0}})
 if os.environ.get("ALIREWA_FETCH"):  # real versions from GitHub
     import subprocess
     P.tunnel_servers, keep, P.run = lambda: [], P.tunnel_servers, lambda cmd, **k: (lambda r: (r.returncode, r.stdout, r.stderr))(subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8"))
@@ -78,6 +83,7 @@ if os.environ.get("ALIREWA_FETCH"):  # real versions from GitHub
     P.tunnel_servers, P.run = keep, lambda *a, **k: (0, "sample log line\n" * 5, "")
 P.state["password"] = {**P.hash_password("preview-only"), "user": "admin", "at": 1}
 P.state["base"] = "dev"
+P.state["label"] = {"text": "@Alirewa - {user}", "at": 1}
 P.save()
 P.qr_svg = lambda t: b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M1 1h3v3H1zM5 1h3v3H5zM1 5h3v3H1z"/></svg>'
 if __name__ == "__main__":

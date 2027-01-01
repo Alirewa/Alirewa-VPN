@@ -230,6 +230,15 @@ check "add one more person" api iran people/add '{"name":"live","gb":"5","days":
 check "nobody else was disconnected for it" test "$P1" = "$(users_pid)"
 check "days wait for the first connection" api_is iran "[(p['wait'], p['expires'], p['monthly']) for p in d['people'] if p['name'] == 'live'] == [(10, 0, True)]"
 
+check "the same name is refused" not api iran people/add '{"name":" LIVE "}'
+check "names can be changed" api iran people/edit "{\"id\":\"$BID\",\"name\":\"Baba\"}"
+check "a template without the user is refused" not api iran label '{"text":"@Alirewa"}'
+check "set the name template" api iran label '{"text":"@Alirewa - {user}"}'
+check "the template reaches the other panel" soon api_is foreign "d['label'] == '@Alirewa - {user}'"
+check "configs are named after it" api_is foreign "all('%40Alirewa%20-%20' in l['text'] for p in d['people'] for g in p['groups'] for l in g['links'] if l['key'] == 'reality')"
+check "Iran is Iran" api_is foreign "S['iran']['place'] == ['ایران', 'Iran']"
+check "the country of the foreign server was found" soon api_is iran "S['main']['place'] and len(S['main']['country']) == 2"
+check "its flag is served" in_m iran bash -c 'B=$(Alirewa link | cut -d/ -f1-3); curl -kfsS "$B/assets/flags/de.svg" | grep -q "<svg" && ! curl -kfsS "$B/assets/flags/zz.svg"'
 echo "--- devices"
 # Three phones with three addresses on this machine. The third one comes in through the other server.
 cat >/srv/iran/root/phone.py <<'PY'
@@ -338,7 +347,7 @@ check "start" in_m iran $AT start
 check "update keeps people" in_m iran bash /root/alirewa/install.sh
 sleep 3
 check "login again" api iran login boss $PW
-check "people are still there" api_is iran "'Sara' in names and 'بابا' in names"
+check "people are still there" api_is iran "'Sara' in names and 'Baba' in names"
 check "restore a backup" in_m iran bash -c 'Alirewa restore /root/alirewa-backup-*.tar.gz'
 sleep 2; api iran login boss $PW >/dev/null
 
@@ -364,7 +373,7 @@ check "pinned path works" recovers
 check "unknown path is refused" not in_m iran $AT use t-main-nope
 check "still works after refused change" recovers
 check "back to auto" in_m iran $AT use auto
-in_m foreign systemctl kill -s KILL alirewa-tunnel
+in_m foreign systemctl kill -s KILL alirewa-tunnel || true # a helper process may be gone already
 check "foreign process crash: recovers" recovers
 # Same foreign machine under a second name: checks add/remove with two servers.
 T2=$(python3 - "$TOKEN" <<'PY'

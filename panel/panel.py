@@ -20,6 +20,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import unicodedata
 import tarfile
 import tempfile
 import threading
@@ -107,6 +108,7 @@ def load():
     for p in state["people"] + state["testers"]:  # fields that older versions did not have
         for k, v in PLAN.items():
             p.setdefault(k, v)
+    state.setdefault("label", {"text": "{user}", "at": 0})
 
 
 def hash_password(pw, salt=None):
@@ -156,7 +158,7 @@ def init(role, host, sni=""):
                  password={**hash_password(password), "user": "admin",
                                                   # a linked Iran server takes over the login of the foreign one
                                                   "at": 0 if role == "iran" and tunnel_servers() else now_ms()}, domain="", cdn=False, clean="",
-                 sites=[], people=[], testers=[], gone={}, remotes={},
+                 sites=[], people=[], testers=[], gone={}, remotes={}, label={"text": "{user}", "at": 0},
                  exit="tunnel" if role == "iran" and tunnel_servers() else "direct")
     rp, rk = xray_keys("x25519")
     wp, wk = xray_keys("wg")
@@ -201,12 +203,41 @@ def limits(b):
             "period": 30 if monthly else 0, "cycle": int(time.time()) if monthly else 0}
 
 
-def add_person(name, apply=True, **more):
-    name = " ".join(str(name).split())[:40]
+def same_name(name):
+    """Ali and ali, or two kinds of the letter ye, are one name."""
+    return " ".join(unicodedata.normalize("NFKC", name).translate(str.maketrans("يك", "یک")).casefold().split())
+
+
+def free_name(name, pid=""):
+    """A clean name that nobody else has."""
+    name = " ".join("".join(c for c in str(name) if c.isprintable() or c == "\u200c").split())[:40].strip()
     if not name:
         raise Fail("یه اسم بنویس.", "Enter a name.")
-    if any(p["name"] == name for p in state["people"]):
-        raise Fail("این اسم قبلاً ثبت شده.", "This name already exists.")
+    if any(same_name(p["name"]) == same_name(name) for p in state["people"] if p["id"] != pid):
+        raise Fail("این اسم قبلاً ثبت شده. یه اسم دیگه بنویس.", "This name is taken. Choose another one.")
+    return name
+
+
+def split_names():
+    """Two panels may have used one name while they were apart. Both sides settle it the same way."""
+    taken = set()
+    for p in sorted(state["people"], key=lambda p: p["id"]):
+        if same_name(p["name"]) in taken:
+            p["name"], p["at"] = f"{p['name'][:35]} {p['id'][:4]}", p["at"] + 1
+        taken.add(same_name(p["name"]))
+
+
+def config_name(p, server, protocol):
+    """Name of one config in the apps, from the template in the settings. Whatever the template
+    leaves out goes to the end, because apps need a different name for every config."""
+    parts = {"{user}": p["name"], "{server}": server, "{protocol}": protocol}
+    text = state["label"]["text"]
+    text += "".join(" " + k for k in ("{server}", "{protocol}") if k not in text)
+    return " ".join(re.sub(r"\{(user|server|protocol)\}", lambda m: parts[m[0]], text).split())
+
+
+def add_person(name, apply=True, **more):
+    name = free_name(name)
     state["people"].append({**new_person(name, free_wg()), **more})
     if apply:
         commit()
@@ -263,7 +294,7 @@ def entry():
             "pbk": k["reality_pub"], "sid": k["sid"], "cert": k["cert_sha"], "ws_path": k["ws_path"],
             "ss": k["ss"], "wg_pub": k["wg_pub"], "on": [x for x in PROTOCOLS if enabled(x)],
             "cdn": state["cdn"], "clean": state["clean"], "panel": f"{public_url()}/{state['base']}/",
-            "wg_n": {p["id"]: p["wg_n"] for p in state["people"] + state["testers"]}}
+            "country": country(), "wg_n": {p["id"]: p["wg_n"] for p in state["people"] + state["testers"]}}
 
 
 def links(p, e=None, label=""):
@@ -275,7 +306,7 @@ def links(p, e=None, label=""):
     out = []
 
     def tag(name):
-        return quote(" ".join(x for x in (p["name"], label, name) if x), safe="")
+        return quote(config_name(p, label, name), safe="")
     if "reality" in e["on"]:
         out.append(("reality", f"vless://{p['uuid']}@{addr}:{PROTOCOLS['reality'][0]}?encryption=none"
                     f"&flow=xtls-rprx-vision&type=tcp&security=reality&sni={e['sni']}&fp=chrome"
@@ -319,9 +350,34 @@ def all_links(p):
     return [(key, links(p, e, "" if len(found) == 1 else place(key, found))) for key, e in found]
 
 
-def place(key, found):
-    """Short name of a server inside links. Names must differ when there are many foreign servers."""
-    return "Iran" if key == "iran" else "Direct" if sum(k != "iran" for k, _ in found) == 1 else "Direct " + key
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "countries.json"), encoding="utf-8") as _f:
+    COUNTRIES = json.load(_f)  # code -> [Persian, English]; panel/flags has a flag for each
+
+
+def country():
+    """Country code of this server, or "" while it is not known."""
+    return "IR" if state["role"] == "iran" else state.get("country", {}).get("code", "")
+
+
+def find_country():
+    """Ask the internet where this server's own address is. Checked again weekly and after a move."""
+    was = state.get("country", {})
+    if state["role"] == "iran" or (was.get("host") == state["host"] and time.time() - was["at"] < 7 * 86400):
+        return
+    for url, rx in (("https://www.cloudflare.com/cdn-cgi/trace", r"^loc=([A-Z]{2})$"), ("https://ipinfo.io/country", r"^([A-Z]{2})$")):
+        found = re.search(rx, run(["curl", "-4fsS", "-m", "10", "--noproxy", "*", url])[1], re.M)
+        if found and found[1] in COUNTRIES:
+            with lock:
+                state["country"] = {"code": found[1], "host": state["host"], "at": int(time.time())}
+                save()
+            return
+
+
+def place(key, found, lang=1):
+    """Short name of a server inside links: its country. Names must differ when two are alike."""
+    codes = {k: e.get("country", "") for k, e in found}
+    name = "Iran" if key == "iran" and lang else COUNTRIES.get(codes[key], ("خارج", "Direct"))[lang]
+    return name + (" " + key if key != "iran" and sum(codes[key] == c for k, c in codes.items() if k != "iran") > 1 else "")
 
 
 def link_text(p, where, proto):
@@ -738,7 +794,7 @@ def message(to=None):
         others = {k: {i: u["up"] + u["down"] for i, u in x["view"]["usage"].items()} for k, x in peers.items() if k != to}
         people = state["people"] + (state["testers"][:1] if state["role"] == "iran" else [])
         return {"people": [{k: p[k] for k in (*FIELDS, *NUMBERS, "on")} for p in people],
-                "gone": state["gone"], "password": state["password"], "entry": entry(), "view": view(),
+                "gone": state["gone"], "password": state["password"], "label": state["label"], "entry": entry(), "view": view(),
                 "others": others, "devices": all_devices(skip=to), "watch": time.time() - watched < 40}
 
 
@@ -766,6 +822,11 @@ def merge(msg, sender):
                 state[group].append({**new, "wg_n": free_wg(), "up": 0, "down": 0, "seen": 0, "other": {}})
             changed = True
         state["people"] = [p for p in state["people"] if state["gone"].get(p["id"], 0) < p["at"]]
+        split_names()
+        label = msg.get("label") or {"text": "", "at": 0}
+        if int(label["at"]) > state["label"]["at"] and "{user}" in str(label["text"]) and len(label["text"]) <= 60 and label["text"].isprintable():
+            state["label"] = {"text": label["text"], "at": int(label["at"])}
+            save()
         pw = msg["password"]
         if int(pw["at"]) > state["password"].get("at", 0) and re.fullmatch("[0-9a-f]{32}", pw["salt"]) \
                 and re.fullmatch("[0-9a-f]{128}", pw["hash"]) and USER_RE.fullmatch(pw["user"]):
@@ -1032,7 +1093,7 @@ def monitor():
         # every: number of 30-second ticks between runs
         for job, every, first in ((collect_stats, 1, 0), (enforce, 1, 0), (check_cert, 2, 0), (probe, 2, 0),
                                   (keep_relays, 1, 0), (self_test, 720, 2),
-                                  (fetch_apps, 20, 1)):
+                                  (fetch_apps, 20, 1), (find_country, 20, 0)):
             if n % every == first:
                 try:
                     if job() and job is collect_stats:
@@ -1140,7 +1201,7 @@ def view():
         "id": my_id(), "role": state["role"], "host": state["host"], "panel": f"{public_url()}/{state['base']}/",
         "pages": f"{public_url()}/u/", "domain": state["domain"], "cdn": state["cdn"], "clean": state["clean"],
         "cert": live["cert"], "sni": state["keys"]["sni"], "sites": [{**s, "state": site_state(s)} for s in state["sites"]],
-        "version": version(), "single": single(), "job": job_state("alirewa-job"), "machine": machine(),
+        "version": version(), "single": single(), "country": country(), "job": job_state("alirewa-job"), "machine": machine(),
         "tunnel": {"mode": tunnel_mode(), "paths": live["paths"], "exit_ip": live["exit_ip"],
                    "checked": live["checked"], "linked": live["linked"], "exit": state["exit"],
                    "servers": [{"name": s["name"], "ip": s["ip"]} for s in tunnel_servers()]},
@@ -1164,9 +1225,12 @@ def overview():
         else:
             servers.append({"id": key, "role": "iran" if key == "iran" else "foreign",
                             "host": state["remotes"][key]["host"], "online": False, "age": None})
+    for s in servers:
+        s.setdefault("country", state["remotes"].get(s["id"], {}).get("country", ""))
+        s["place"] = COUNTRIES.get(s["country"])
     servers.sort(key=lambda s: (s["role"] != "iran", s["id"]))
     found = all_devices()
-    return {"me": my_id(), "user": state["password"]["user"], "servers": servers, "ports": {k: {"port": p, "net": n} for k, (p, n) in PROTOCOLS.items()},
+    return {"me": my_id(), "user": state["password"]["user"], "label": state["label"]["text"], "servers": servers, "ports": {k: {"port": p, "net": n} for k, (p, n) in PROTOCOLS.items()},
             "apps": {k: [{"name": a["name"], "icon": a["icon"], **app_links(a)} for a in v] for k, v in APPS.items()},
             "people": [{"id": p["id"], "name": p["name"], "on": p["on"], "token": p["token"],
                         "used": used(p), "quota": p["quota"], "expires": p["expires"], "active": allowed(p),
@@ -1237,15 +1301,26 @@ def act_people_edit(b):
     """New limits, days counted from now. reset=1 only starts the usage from zero."""
     p = person(b.get("id"))
     b = {"devices": p["devices"], **b}
+    name = free_name(b.get("name", p["name"]), p["id"])
     if b.get("reset"):
         p["start"] += used(p)
     else:
         new = limits(b)
         if new["period"] and p["period"]:
             new["cycle"] = p["cycle"]  # keep the day on which the month starts
-        p.update(new)
+        p.update(new, name=name)
     p["at"] = now_ms()
     commit()
+    share()
+
+
+def act_label(b):
+    text = " ".join(str(b.get("text", "")).split())
+    if "{user}" not in text or len(text) > 60 or not text.isprintable() or re.search(r"[{}]", re.sub(r"\{(user|server|protocol)\}", "", text)):
+        raise Fail("قالب باید {user} رو داشته باشه و حداکثر ۶۰ حرف باشه. مثلاً: @Alirewa - {user}",
+                   "The template needs {user} and at most 60 letters. Example: @Alirewa - {user}")
+    state["label"] = {"text": text, "at": now_ms()}
+    save()
     share()
 
 
@@ -1587,7 +1662,7 @@ def act_scan(b):
 
 ACTIONS = {
     "people/add": act_people_add, "people/toggle": act_people_toggle, "people/edit": act_people_edit,
-    "people/delete": act_people_delete,
+    "people/delete": act_people_delete, "label": act_label,
     "protocol": act_protocol, "sni": act_sni, "domain": act_domain, "clean": act_clean,
     "sites/add": act_site_add, "sites/delete": act_site_delete, "service": act_service, "tunnel/use": act_tunnel_use, "tunnel/open": act_tunnel_open,
     "tunnel/add": act_tunnel_add, "tunnel/remove": act_tunnel_remove, "tunnel/exit": act_exit,
@@ -1622,7 +1697,7 @@ def dispatch(name, body):
 
 sessions = {}
 failures = {}
-TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2", ".png": "image/png"}
+TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml"}
 CSP = ("default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self'; "
        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
@@ -1752,7 +1827,7 @@ def clash(p):
         host = e["host"] if e["cdn"] or not e["domain"] else e["domain"]
         for x in e["on"]:
             port, _ = PROTOCOLS[x]
-            base = {"name": f"{where} {NAMES[x]}", "server": host, "port": port, "udp": True}
+            base = {"name": config_name(p, where, NAMES[x]), "server": host, "port": port, "udp": True}
             if x == "reality":
                 base.update({"type": "vless", "uuid": p["uuid"], "flow": "xtls-rprx-vision", "network": "tcp", "tls": True,
                              "servername": e["sni"], "client-fingerprint": "chrome",
@@ -1790,7 +1865,7 @@ WORDS = {
            "appscopy": "یکی از این برنامه‌ها رو نصب کن، «کپی همه» رو بزن و توی برنامه از کلیپ‌بورد واردش کن.",
            "any": "برنامهٔ دیگه‌ای داری؟", "install": "دانلود", "version": "نسخهٔ {}", "places": "هم‌زمان روی {} دستگاه کار می‌کنه.", "import": "افزودن به برنامه", "copyall": "کپی همه", "subcopy": "کپی لینک اشتراک",
            "ways": "لینک تکی سرورها", "waysnote": "اگه روش بالا جواب نداد",
-           "iran": "از سرور ایران", "direct": "اتصال مستقیم به خارج",
+           "iran": "از سرور ایران", "direct": "اتصال مستقیم به {}",
            "file": "دانلود فایل", "copy": "کپی لینک", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن رو کپی کن",
            "yes": "الان به وی‌پی‌ان وصلی", "no": "الان به وی‌پی‌ان وصل نیستی"},
     "en": {"dir": "ltr", "title": "Connect", "lead": "This page is only for you. Do not share its link.",
@@ -1801,7 +1876,7 @@ WORDS = {
            "appscopy": "Install one app, copy everything, then choose import from clipboard in the app.",
            "any": "Any other app", "install": "Download", "version": "Version {}", "places": "Works on {} devices at the same time.", "import": "Import", "copyall": "Copy all", "subcopy": "Copy subscription link",
            "ways": "Separate links", "waysnote": "Only if the way above does not work.",
-           "iran": "Through the Iran server", "direct": "Straight to the foreign server",
+           "iran": "Through the Iran server", "direct": "Straight to {}",
            "file": "Get file", "copy": "Copy link", "qr": "QR code", "copied": "Copied", "copythis": "Copy this text",
            "yes": "This device is going through the VPN", "no": "This device is not connected to the VPN"},
 }
@@ -1850,7 +1925,7 @@ def person_page(p, lang):
     subscribe = (f'<div class="config"><span>{w["any"]}</span><div class="actions">{copy.format("")}'
                  f'<button class="btn btn--quiet" type="button" data-icon="qr" data-qr="{p["token"]}/sub/sub.svg" aria-expanded="false">{w["qr"]}</button>'
                  f'</div><img class="qr" alt="{w["qr"]}" hidden></div>') if sub else ""
-    groups = []
+    groups, ends = [], dict(entries())
     for where, items in found:
         rows = []
         for key, text in items:
@@ -1862,9 +1937,10 @@ def person_page(p, lang):
                 f'<button class="btn btn--quiet" type="button" data-icon="qr" data-qr="{at}/{key}.svg" '
                 f'aria-expanded="false">{w["qr"]}</button></div>'
                 f'<img class="qr" alt="{w["qr"]}, {NAMES[key]}" hidden></li>')
-        head = f'<h3>{w["iran" if where == "iran" else "direct"]}</h3>' if len(found) > 1 else ""
-        if len(found) > 2 and where != "iran":
-            head = head.replace("</h3>", f" <bdi>{where}</bdi></h3>")
+        code = ends[where].get("country", "")
+        flag = f'<img class="flag" src="/assets/flags/{code.lower()}.svg" width="20" height="20" alt="">' if code in COUNTRIES else ""
+        name = place(where, list(ends.items()), lang == "en") if code in COUNTRIES else {"fa": "خارج", "en": "the foreign server"}[lang]
+        head = f'<h3>{flag}{w["iran"] if where == "iran" else w["direct"].format(html.escape(name))}</h3>' if len(found) > 1 else ""
         groups.append(f'<div class="group">{head}<ul class="configs">{"".join(rows)}</ul></div>')
     values = {**w, "lang": lang, "guides": guides, "configs": "".join(groups), "subscribe": subscribe, "usage": usage,
               "over": over, "places": f'<p class="note">{w["places"].format(str(p["devices"]).translate(fa))}</p>' if p["devices"] else "", "how": w["appsnote"] if sub else w["appscopy"], "name": html.escape(p["name"])}
@@ -1948,6 +2024,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.qr(p, m.group(2), m.group(3))
             if name == "index.html":
                 return self.asset(name)
+        m = re.fullmatch(r"/assets/(flags/([a-z]{2})\.svg)", path)
+        if m and m.group(2).upper() in COUNTRIES:
+            return self.asset(m.group(1))
         m = re.fullmatch(r"/assets/([a-z0-9]+\.(?:css|js|woff2|png))", path)
         if m:
             return self.asset(m.group(1))
@@ -1960,11 +2039,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def asset(self, name):
         if name not in ("index.html", "app.css", "app.js", "icons.js", "theme.js", "person.js", "vazirmatn.woff2") \
-                and name not in ICONS:
+                and name not in ICONS and not name.startswith("flags/"):
             return self.reply(404, "404")
         with open(os.path.join(WEB, name), "rb") as f:
             data = f.read()
-        cache = "max-age=31536000, immutable" if name.endswith("woff2") else "max-age=86400" if name.endswith("png") else "no-cache"
+        cache = "max-age=31536000, immutable" if name.endswith("woff2") else "max-age=86400" if name.endswith(("png", "svg")) else "no-cache"
         self.reply(200, data, TYPES[os.path.splitext(name)[1]], [("Cache-Control", cache)])
 
     def qr(self, p, where, key):

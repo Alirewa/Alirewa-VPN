@@ -138,10 +138,9 @@ install_self() {
   ln -sf "$BIN" /usr/local/bin/alirewa
   rm -f /usr/local/bin/alirewa-tunnel
   src="$(cd "$(dirname "$src")" && pwd)"
-  mkdir -p "$APP/panel"
-  install -m 644 "$src"/panel/* "$APP/panel/"
-  rm -rf "$APP/sites" "$APP/showcase"
-  cp -r "$src/showcase" "$APP/showcase"
+  rm -rf "$APP/sites" "$APP/showcase" "$APP/panel"
+  cp -r "$src/showcase" "$src/panel" "$APP/"
+  chmod -R u=rwX,go=rX "$APP/showcase" "$APP/panel"
   # Everything the Iran server needs when it cannot reach GitHub, in one file.
   tar czf "$APP/bundle.tar.gz" --transform 's,^,alirewa/,' -C "$src" install.sh panel showcase -C "$APP" "$(basename "$APP"/Xray-*.zip)"
 }

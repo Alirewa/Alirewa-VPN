@@ -1,194 +1,219 @@
-<div dir="rtl">
+<div align="center">
+
+<img src="docs/logo.svg" width="72" alt="">
 
 # AlirewaPanel
 
-وی‌پی‌ان شخصی با پنل تحت وب، برای یک سرور در ایران و یک سرور خارج. دو سرور خودکار با تانل به هم وصل می‌شوند و هر دو از هر کدام از پنل‌ها مدیریت می‌شوند.
+**Your own VPN, with a panel that does the server work for you.**
 
-- پنل فارسی و انگلیسی، تیره و روشن، برای موبایل و کامپیوتر
-- حجم و روز برای هر کاربر، و لینک اشتراک که حجم و روز مانده را نشان می‌دهد
-- چهار مسیر تانل با جابه‌جایی خودکار
-- پروتکل‌های Reality، Hysteria2، WireGuard، Shadowsocks و WebSocket
-- آزمایش خودکار هر پروتکل و باز شدن یوتیوب، تلگرام، اینستاگرام و ایکس
+An Xray control panel with a self-healing tunnel between an Iran server and a server abroad.
+Works with one server, two servers, or more.
 
-## نصب، مرحله به مرحله
+[English](README.md) · [فارسی](README.fa.md)
 
-### مرحلهٔ ۱: چیزهایی که لازم داری
+[![test](https://github.com/Alirewa/Alirewa-VPN/actions/workflows/test.yml/badge.svg)](https://github.com/Alirewa/Alirewa-VPN/actions/workflows/test.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-0e7c7b)](LICENSE)
 
-1. یک سرور خارج و یک سرور ایران، هر دو با اوبونتو ۲۴ و دسترسی root
-2. یک دامنه (اختیاری، ولی لینک اشتراک بدون آن کار نمی‌کند)
+</div>
 
-### مرحلهٔ ۲: دامنه
+<p align="center"><img src="docs/panel.png" alt="AlirewaPanel status page with an Iran server and a server in Germany"></p>
 
-در بخش DNS دامنه‌ات دو رکورد A بساز:
+## What is this?
 
-| نام | مقدار |
-| --- | --- |
-| `ir.example.com` | آی‌پی سرور ایران |
-| `de.example.com` | آی‌پی سرور خارج |
+You have a server, and you want your family and a few friends to get online without trouble. Most panels give you an empty list of inbounds and wish you luck. This one comes up ready: five protocols are running, the first user is already there, and the tunnel between your servers picks a working path on its own.
 
-اگر DNS روی ابر آروان است، **ابر هر دو رکورد را خاموش بگذار**. اگر دامنه نداری، از این مرحله بگذر. بعداً هم از پنل اضافه می‌شود.
+It was built for a small group, where staying connected matters more than having a hundred switches.
 
-### مرحلهٔ ۳: باز کردن پورت‌ها
+## What you get
 
-در فایروال ابر آروان (و هر فایروال دیگری که برای سرورها ساخته‌ای) این پورت‌ها را باز کن:
+**For your users**
 
-| سرور | TCP | UDP |
+- One link per user. It opens a simple page with the data and days left, install links and an "Add to app" button.
+- A subscription link that shows the remaining data and days right inside the app.
+- Direct downloads of v2rayNG, v2rayN, Hiddify and others. The panel reads the newest stable version from each official GitHub page, so links don't go stale.
+
+**For you**
+
+- See who is online now, from which address and on which server.
+- A device limit for every user. The default is 2, and a third device is cut off until a place is free.
+- Data and day limits, days that start counting at the first connection, and data that renews every 30 days. All of it is set in one small window when you create a user.
+- Your own name on every config, from a template like `@Alirewa - {user}`.
+- Servers show up with their country and flag, detected from their IP.
+- Adding or changing a user disconnects nobody else.
+- Persian and English, dark and light, on phone and desktop.
+
+**For the connection**
+
+- Reality, Hysteria2, WireGuard, Shadowsocks and WebSocket, all ready after the install.
+- Four tunnel paths. Each one is checked every 15 seconds and a healthy one takes over when one is blocked.
+- A real test: the panel opens YouTube, Telegram, Instagram and X through every protocol and shows you what worked.
+- If your server's IP gets blocked, WebSocket can go through Cloudflare. The panel finds the fastest Cloudflare address from inside Iran.
+
+**For your domain**
+
+- SSL certificates are issued and renewed automatically.
+- A finished web design portfolio for your main domain, made in one click. You can also upload a ZIP, or run a Docker image.
+
+## Which setup fits you?
+
+| You have | What to install | Good for |
 | --- | --- | --- |
-| هر دو | 80, 2053, 2054, 2096 | 2054, 2055, 51820 |
-| ایران، علاوه بر بالا | 443, 2087 | |
-| خارج، علاوه بر بالا | 443, 8443 | 443 |
+| One server abroad | `single` | The simplest start, while its IP is reachable |
+| One abroad, one in Iran | `foreign`, then `iran` | The most stable setup |
+| Several abroad, one in Iran | `foreign` on each, then `iran` | A spare when one IP is blocked |
 
-### مرحلهٔ ۴: نصب روی سرور خارج
+You can start with one server and turn the tunnel on later from the panel. Your users stay.
 
-با SSH وارد سرور خارج شو و این را بزن:
+## Install
 
-</div>
+You need Ubuntu 24 and root access. 1 GB of RAM is enough abroad. We recommend 2 GB in Iran.
 
-```bash
-bash <(curl -Ls https://raw.githubusercontent.com/Alirewa/Alirewa-VPN/main/install.sh) foreign
-```
+### Step 1: point your domain
 
-<div dir="rtl">
+This is optional, but the subscription link needs it. Create one A record for each server:
 
-1. آی‌پی سرور ایران را وارد کن.
-2. دامنهٔ این سرور را وارد کن، مثل `de.example.com`. اگر نداری Enter بزن.
-3. در آخر لینک پنل، نام کاربری، رمز و یک توکن چاپ می‌شود که با `AT1` شروع می‌شود. همه را نگه دار. توکن مثل رمز است، برای کسی نفرست.
-
-### مرحلهٔ ۵: نصب روی سرور ایران
-
-با SSH وارد سرور ایران شو و این را بزن:
-
-</div>
-
-```bash
-bash <(curl -Ls https://raw.githubusercontent.com/Alirewa/Alirewa-VPN/main/install.sh) iran
-```
-
-<div dir="rtl">
-
-1. توکن مرحلهٔ قبل را وارد کن.
-2. دامنهٔ این سرور را وارد کن، مثل `ir.example.com`. اگر نداری Enter بزن.
-3. در آخر لینک هر دو پنل چاپ می‌شود. نام کاربری و رمز همان سرور خارج است.
-
-**اگر گیت‌هاب از سرور ایران باز نشد،** فایل کامل را از سرور خارج بگیر. به‌جای `FOREIGN_IP` آی‌پی سرور خارج را بگذار:
-
-</div>
-
-```bash
-scp root@FOREIGN_IP:/opt/alirewa-tunnel/bundle.tar.gz /root/
-tar xzf /root/bundle.tar.gz -C /root && bash /root/alirewa/install.sh iran
-```
-
-<div dir="rtl">
-
-### مرحلهٔ ۶: اولین اتصال
-
-1. پنل را باز کن. در بخش «وضعیت» باید «تانل وصله» را ببینی.
-2. به بخش «کاربران» برو. کاربر `me` از قبل ساخته شده است.
-3. «کپی لینک کاربر» را بزن و لینک را در گوشی باز کن.
-4. یک برنامه را نصب کن و «افزودن به برنامه» را بزن.
-
-برای هر کاربر تازه، نام و در صورت نیاز حجم و روز را بنویس و صفحه‌اش را برایش بفرست.
-
-### نصب با یک دستور برای هر دو سرور
-
-این دستور اول می‌پرسد سرور خارج است یا ایران:
-
-</div>
-
-```bash
-bash <(curl -Ls https://raw.githubusercontent.com/Alirewa/Alirewa-VPN/main/install.sh)
-```
-
-<div dir="rtl">
-
-## مدیریت از داخل پنل
-
-بعد از نصب، کارهای روزمره دستور سرور نمی‌خواهند. به‌روزرسانی و راه‌اندازی مجدد هر دو سرور، دامنه و SSL، سایت‌ها، پشتیبان و گزارش سرور در بخش «تنظیمات» است.
-
-## دستور Alirewa (برای مواقع ضروری)
-
-اگر پنل باز نشد یا رمز را فراموش کردی، روی سرور بزن `Alirewa` تا منوی شماره‌دار باز شود:
-
-| شماره | کار | دستور مستقیم |
-| --- | --- | --- |
-| 1 | وضعیت | `Alirewa status` |
-| 2، 3، 4 | روشن، خاموش، راه‌اندازی دوباره | `Alirewa start` و `stop` و `restart` |
-| 5 | نام کاربری و رمز تازه | `Alirewa reset` |
-| 6 | دامنه و گواهی SSL | `Alirewa domain de.example.com` |
-| 7 | کلودفلر و ابر آروان | `Alirewa clean-ip` و `Alirewa ports` |
-| 8 | روشن کردن BBR | `Alirewa bbr` |
-| 9 | به‌روزرسانی | `Alirewa update` |
-| 10 | آزمایش تانل، پروتکل‌ها و فیلترینگ | `Alirewa test` |
-| 11 | پشتیبان | `Alirewa backup` و `Alirewa restore FILE` |
-| 12 | پاک کردن، بعد از گرفتن پشتیبان | `Alirewa uninstall` |
-
-به‌روزرسانی و اجرای دوبارهٔ دستور نصب، کاربران و تنظیم‌ها را پاک نمی‌کند.
-
-## اگر آی‌پی سرور خارج در ایران بسته شد
-
-1. دامنهٔ سرور خارج را در کلودفلر با پروکسی روشن (ابر نارنجی) بگذار.
-2. حالت SSL را روی Full بگذار.
-3. همان دامنه را در پنل، بخش «تنظیمات»، برای سرور خارج وارد کن.
-4. در بخش «پروتکل‌ها» سریع‌ترین آی‌پی کلودفلر را از داخل سرور ایران پیدا کن.
-
-از آن به بعد لینک WebSocket از پشت کلودفلر رد می‌شود.
-
-## ساختن سایت روی سرور ایران
-
-1. یک رکورد A برای دامنهٔ سایت با آی‌پی سرور ایران بساز.
-2. پنل ایران را باز کن و به «تنظیمات»، بخش «سایت‌های من» برو.
-3. یکی از این‌ها را انتخاب کن:
-   - **فایل ZIP:** برای سایت آماده‌ای که `index.html` دارد.
-   - **ایمیج داکر:** برای برنامه‌ها. اسم ایمیج را بنویس. پنل داکر را نصب و سایت را جدا از بقیه اجرا می‌کند.
-   - **پورت:** برای برنامه‌ای که خودت از قبل روی سرور اجرا کرده‌ای.
-
-SSL خودکار گرفته می‌شود. برای عوض کردن سایت ZIP، فایل تازه را با همان دامنه دوباره بفرست.
-
-## حالت‌های دیگر
-
-- **مستقیم به‌جای تانل:** در بخش «تانل» خروجی ایران را عوض کن. مستقیم یعنی اینترنت ایران، پس فیلترینگ رد نمی‌شود.
-- **فقط سرور خارج:** هنگام نصب، آی‌پی ایران را خالی بگذار.
-- **فقط سرور ایران:** توکن را خالی بگذار. برای سایت‌ها خوب است، ولی فیلترینگ را رد نمی‌کند.
-- **سرور خارج دوم:** آن را با `foreign --name backup --reverse-port 2088` نصب کن و توکنش را در بخش «تانل» اضافه کن. پورت TCP 2088 را هم روی سرور ایران باز کن.
-
-## محدودیت‌ها
-
-- در قطع کامل اینترنت بین‌الملل هیچ تانلی کار نمی‌کند. پنل ایران با آی‌پی ایران باز می‌شود، ولی سایت‌های خارجی نه.
-- آزمایش خودکار از روی سرور انجام می‌شود. اگر اپراتور گوشی راه سرور را ببندد، آزمایش آن را نشان نمی‌دهد. کانفیگ بعدی را امتحان کن.
-
-## برنامهٔ آینده
-
-- برنامهٔ اختصاصی برای گوشی و کامپیوتر
-- پروتکل‌های بیشتر
-
-## روش‌های اتصال به کانفیگ
-
-### روش ۱: لینک اشتراک (پیشنهاد ما)
-
-همهٔ سرورها را با هم اضافه می‌کند و به‌روز نگه می‌دارد. ردیف اول اتصال نیست و فقط حجم و روز مانده را نشان می‌دهد. دامنه و SSL لازم دارد.
-
-| دستگاه | برنامه‌ها |
+| Name | Value |
 | --- | --- |
-| اندروید | [v2rayNG](https://github.com/2dust/v2rayNG/releases/latest)، [V2Box](https://play.google.com/store/apps/details?id=dev.hexasoftware.v2box)، [Hiddify](https://github.com/hiddify/hiddify-app/releases/latest) |
-| آیفون | [V2Box](https://apps.apple.com/app/id6446814690)، [Streisand](https://apps.apple.com/app/id6450534064)، [Hiddify](https://apps.apple.com/app/id6596777532) |
-| ویندوز | [v2rayN](https://github.com/2dust/v2rayN/releases/latest)، [Hiddify](https://github.com/hiddify/hiddify-app/releases/latest)، [Clash Verge](https://github.com/clash-verge-rev/clash-verge-rev/releases/latest) |
-| مک | [V2Box](https://apps.apple.com/app/id6446814690)، [v2rayN](https://github.com/2dust/v2rayN/releases/latest)، [Hiddify](https://github.com/hiddify/hiddify-app/releases/latest) |
+| `ir.example.com` | IP of the Iran server |
+| `de.example.com` | IP of the foreign server |
 
-1. برنامه را نصب کن.
-2. در صفحهٔ کاربر «افزودن به برنامه» را بزن. در v2rayN لینک اشتراک را کپی کن و در بخش Subscription برنامه اضافه کن.
-3. یک سرور را انتخاب کن و وصل شو.
+Leave the CDN or proxy **off** for both records. On ArvanCloud that means the cloud icon is grey.
 
-### روش ۲: لینک جدا یا کد QR
+### Step 2: open the ports
 
-در صفحهٔ کاربر «لینک تکی سرورها» را باز کن. لینک را کپی کن و در برنامه «وارد کردن از کلیپ‌بورد» را بزن، یا کد QR را اسکن کن. این روش بدون دامنه هم کار می‌کند.
+Do this in your provider's firewall:
 
-### روش ۳: WireGuard
+| Server | TCP | UDP |
+| --- | --- | --- |
+| Every server | 80, 443, 2053, 2054, 2096 | 2054, 2055, 51820 |
+| Foreign with a tunnel, also | 8443 | 443 |
+| Iran, also | 2087 | |
 
-فایل WireGuard را از «لینک تکی سرورها» بگیر و در [برنامهٔ رسمی WireGuard](https://www.wireguard.com/install/) باز کن، یا کد QR آن را اسکن کن.
+### Step 3: install the foreign server
 
-## مجوز
+Connect with SSH and run these two lines:
 
-[MIT](LICENSE)، متعلق به Alirewa.
+```bash
+curl -LO https://github.com/Alirewa/Alirewa-VPN/raw/main/install.sh
+bash install.sh foreign
+```
 
-</div>
+It asks for the Iran server's IP and for this server's domain. At the end it prints the panel link, your login and a token that starts with `AT1`. **Treat the token like a password.**
+
+Only have this one server? Use `bash install.sh single` instead, and skip the next step.
+
+### Step 4: install the Iran server
+
+```bash
+curl -LO https://github.com/Alirewa/Alirewa-VPN/raw/main/install.sh
+bash install.sh iran
+```
+
+Paste the token, enter the domain, and the two servers find each other. The login is the same on both.
+
+<details>
+<summary>GitHub doesn't open from the Iran server?</summary>
+
+Take everything from your foreign server instead. Replace `FOREIGN_IP` with its address:
+
+```bash
+FROM=root@FOREIGN_IP
+DIR=/opt/alirewa-tunnel
+scp $FROM:$DIR/bundle.tar.gz .
+tar xzf bundle.tar.gz
+bash alirewa/install.sh iran
+```
+
+</details>
+
+### Step 5: connect
+
+1. Open the panel link. The status page should say the tunnel is connected.
+2. Go to **Users**. The user `me` is already there.
+3. Press **Copy user link** and open it on your phone.
+4. Install one of the apps and press **Add to app**.
+
+## Apps
+
+| Device | Apps |
+| --- | --- |
+| Android | [v2rayNG](https://github.com/2dust/v2rayNG/releases/latest), [V2Box](https://play.google.com/store/apps/details?id=dev.hexasoftware.v2box), [Hiddify](https://github.com/hiddify/hiddify-app/releases/latest) |
+| iPhone | [V2Box](https://apps.apple.com/app/id6446814690), [Streisand](https://apps.apple.com/app/id6450534064), [Hiddify](https://apps.apple.com/app/id6596777532) |
+| Windows | [v2rayN](https://github.com/2dust/v2rayN/releases/latest), [Hiddify](https://github.com/hiddify/hiddify-app/releases/latest), [Clash Verge](https://github.com/clash-verge-rev/clash-verge-rev/releases/latest) |
+| macOS | [V2Box](https://apps.apple.com/app/id6446814690), [v2rayN](https://github.com/2dust/v2rayN/releases/latest), [Hiddify](https://github.com/hiddify/hiddify-app/releases/latest) |
+
+There are three ways to connect:
+
+1. **Subscription link.** Adds every server at once and keeps them current. Needs a domain with SSL.
+2. **Single link or QR code.** Works without a domain too.
+3. **WireGuard file.** For the [official WireGuard app](https://www.wireguard.com/install/).
+
+<p align="center"><img src="docs/users.png" alt="Users page with online devices, data and days left"></p>
+<p align="center"><img src="docs/details.png" alt="One user: limits, connected devices and configs for every protocol"></p>
+
+## Everyday use
+
+Updates, restarts, domains, websites, backups and logs are all in the panel under **Settings**. You shouldn't need the terminal.
+
+If the panel won't open or you forgot the password, type `Alirewa` on the server for a numbered menu. These work directly too:
+
+| Command | What it does |
+| --- | --- |
+| `Alirewa status` | Shows what is running |
+| `Alirewa link` | Prints the panel address |
+| `Alirewa reset` | Makes a new username and password |
+| `Alirewa test` | Tests the tunnel and every protocol |
+| `Alirewa update` | Updates to the newest version |
+| `Alirewa backup` | Saves users, keys and settings |
+| `Alirewa restore FILE` | Brings a backup back |
+| `Alirewa uninstall` | Removes it, after taking a backup |
+
+Updating, or running the installer again, keeps your users and settings.
+
+## Common questions
+
+**My foreign IP is blocked in Iran. What now?**
+Put the foreign server's domain behind Cloudflare with the orange cloud on and SSL set to Full, then enter the same domain in **Settings**. In **Protocols**, look for the fastest Cloudflare address. The WebSocket link then goes through Cloudflare.
+
+**How do I add a second foreign server?**
+Install it with `foreign` as usual, then paste its token in the **Tunnel** tab.
+
+**What counts as one device?**
+One network address. Two phones on the same Wi-Fi look like one device to the server, so the limit can't tell them apart.
+
+**Should I put a website on my main domain?**
+It's a good idea. Go to **Settings**, then **My sites**, and choose **Ready-made**. Everyone gets the same template in one of four colours, so your own website is an even better choice.
+
+**Does it work when the international internet is fully cut?**
+No. No tunnel can, because nothing leaves the country. The Iran panel itself stays reachable.
+
+## Good to know
+
+- Several foreign servers can serve one Iran server. Two Iran servers on one foreign server are not supported.
+- Tests run from your server. If a mobile operator blocks the way to it, the panel can't see that. Try another protocol on the phone.
+- Every change runs on two Ubuntu 24 machines with simulated blocking before it is released. No test can promise how a real network will behave.
+
+## What's in this repo
+
+| Path | Contents |
+| --- | --- |
+| [`install.sh`](install.sh) | The installer, the tunnel and the `Alirewa` command |
+| [`panel/`](panel) | The web panel: Python standard library and plain JavaScript, no build step |
+| [`showcase/`](showcase) | The ready-made portfolio site |
+| [`examples/`](examples) | Two small Docker websites to start from |
+| [`tests/`](tests) | The tests that run on every change |
+
+## Related projects
+
+- **[V2ray-Configs](https://github.com/Alirewa/V2ray-Configs)**: no server of your own? A free subscription link with configs collected every 15 minutes.
+- **Dedicated apps** for Windows, Android and Linux are next, in a repo of their own.
+
+## Contributing
+
+Found a bug or missing something? [Open an issue](https://github.com/Alirewa/Alirewa-VPN/issues). Please remove your IPs, domains and tokens first. If the project helps you, a star helps others find it.
+
+## License
+
+[MIT](LICENSE) © 2027 Alirewa
+
+Built on [Xray-core](https://github.com/XTLS/Xray-core) and [Caddy](https://github.com/caddyserver/caddy), with the [Vazirmatn](https://github.com/rastikerdar/vazirmatn) font. Flags come from [circle-flags](https://github.com/HatScripts/circle-flags) (MIT). App names and icons belong to their own projects.

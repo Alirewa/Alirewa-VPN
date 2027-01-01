@@ -15,7 +15,9 @@
   <aside id="side" class="side"></aside>
   <main id="view" class="view" tabindex="-1"></main>
 </div>
-<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="popup" class="popup" aria-labelledby="popup-title"></dialog>
+<dialog id="ask" class="popup popup--small" aria-labelledby="ask-title"></dialog>
+<div id="toast" popover="manual" role="status" aria-live="polite"></div>
 <script src="/assets/icons.js"></script>
 <script src="/assets/app.js"></script>
 </body>

@@ -16,6 +16,8 @@ const I = {
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   qr: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2M20 14v2M14 20h2M20 20h-1v-1"/>',
   trash: '<path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M10 11v5M14 11v5"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  details: '<path d="M4 7h16M4 12h16M4 17h10"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
   save: '<path d="M5 12.5l4.5 4.5L19 7"/>',
   refresh: '<path d="M19 12a7 7 0 1 1-2-5l2 2M19 4v5h-5"/>',
