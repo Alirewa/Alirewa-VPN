@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 APP = os.environ.get("ALIREWA_APP", "/opt/alirewa-tunnel")
 ETC = os.environ.get("ALIREWA_ETC", "/etc/alirewa-tunnel")
@@ -158,7 +158,7 @@ def init(role, host, sni=""):
         state["protocols"]["reality"] = False
     state["testers"].append({**new_person("tester", 2), "id": "tester-" + role})
     if state["exit"] == "direct":  # with a tunnel, the family list comes from the foreign server
-        add_person("خودم", apply=False)
+        add_person("me", apply=False)
     save()
     return password
 
@@ -173,16 +173,35 @@ def free_wg():
     return free
 
 
-def add_person(name, apply=True):
+def limits(b):
+    """Volume in GB and days from now, as typed. Empty or 0 means no limit."""
+    try:
+        gb, days = float(b.get("gb") or 0), int(b.get("days") or 0)
+    except (TypeError, ValueError):
+        gb = days = -1
+    if not (0 <= gb <= 100000 and 0 <= days <= 3650):
+        raise Fail("حجم و روز را با عدد بنویس. خالی یعنی نامحدود.", "Volume and days must be numbers. Empty means unlimited.")
+    return {"quota": round(gb * 10 ** 9), "expires": int(time.time()) + days * 86400 if days else 0}
+
+
+def add_person(name, apply=True, **more):
     name = " ".join(str(name).split())[:40]
     if not name:
         raise Fail("یک نام بنویس.", "Enter a name.")
     if any(p["name"] == name for p in state["people"]):
         raise Fail("این نام قبلاً هست.", "This name already exists.")
-    free = free_wg()
-    state["people"].append(new_person(name, free))
+    state["people"].append({**new_person(name, free_wg()), **more})
     if apply:
         commit()
+
+
+def used(p):
+    """Traffic on all servers together, since the last reset."""
+    return max(0, p["up"] + p["down"] + sum(p["other"].values()) - p["start"])
+
+
+def allowed(p):
+    return p["on"] and not (p["quota"] and used(p) >= p["quota"]) and not (p["expires"] and time.time() >= p["expires"])
 
 
 def new_person(name, wg_n):
@@ -193,12 +212,13 @@ def new_person(name, wg_n):
         "uuid": f"{h[:8]}-{h[8:12]}-4{h[13:16]}-a{h[17:20]}-{h[20:]}",
         "ss": base64.b64encode(os.urandom(16)).decode(),
         "wg_priv": priv, "wg_pub": pub, "wg_n": wg_n, "on": True, "at": now_ms(),
+        "quota": 0, "expires": 0, "start": 0, "other": {},
         "up": 0, "down": 0, "seen": 0}
 
 
 def everyone():
-    """Active people plus the built-in account that the self-test connects with."""
-    return [p for p in state["people"] if p["on"]] + state["testers"]
+    """People who may connect now, plus the built-in account that the self-test connects with."""
+    return [p for p in state["people"] if allowed(p)] + state["testers"]
 
 
 def person(pid):
@@ -225,7 +245,7 @@ def entry():
     return {"host": state["host"], "domain": state["domain"], "port": state["port"], "sni": k["sni"],
             "pbk": k["reality_pub"], "sid": k["sid"], "cert": k["cert_sha"], "ws_path": k["ws_path"],
             "ss": k["ss"], "wg_pub": k["wg_pub"], "on": [x for x in PROTOCOLS if enabled(x)],
-            "cdn": state["cdn"], "clean": state["clean"],
+            "cdn": state["cdn"], "clean": state["clean"], "panel": f"{public_url()}/{state['base']}/",
             "wg_n": {p["id"]: p["wg_n"] for p in state["people"] + state["testers"]}}
 
 
@@ -284,6 +304,8 @@ def all_links(p):
 
 
 def link_text(p, where, proto):
+    if where == proto == "sub":
+        return sub_url(p)
     return dict(dict(all_links(p)).get(where, ())).get(proto)
 
 
@@ -374,6 +396,7 @@ def apply_users():
     os.replace(new, ETC + "/users.json")
     if run(["systemctl", "restart", "alirewa-users"])[0]:
         raise Fail("سرویس اتصال‌ها بالا نیامد.", "The connection service did not start.")
+    state["active"] = [p["id"] for p in everyone()]
 
 
 def apply_caddy():
@@ -499,6 +522,13 @@ def linked():
     live["closed"] = shut
 
 
+def enforce():
+    """Cut off or let back in whoever crossed a limit since the last look."""
+    with lock:
+        if [p["id"] for p in everyone()] != state.get("active"):
+            commit()
+
+
 # ------------------------------------------------- the two panels as one
 #
 # The Iran panel keeps one request open to every foreign panel, inside the tunnel. Through it
@@ -510,6 +540,7 @@ peers = {}    # server id -> {"view", "at", "watch"}
 jobs = []     # foreign side: actions waiting for the Iran panel
 answers = {}  # job id -> (code, data)
 outbox = {}   # Iran side: results to report, per foreign server
+NUMBERS = ("at", "quota", "expires", "start")  # shared whole numbers, next to FIELDS
 bell = threading.Condition()
 relays = {}
 watched = 0   # last time somebody had this panel open
@@ -525,7 +556,7 @@ def ring():
 def message():
     with lock:
         people = state["people"] + (state["testers"][:1] if state["role"] == "iran" else [])
-        return {"people": [{k: p[k] for k in (*FIELDS, "on", "at")} for p in people],
+        return {"people": [{k: p[k] for k in (*FIELDS, *NUMBERS, "on")} for p in people],
                 "gone": state["gone"], "password": state["password"], "entry": entry(), "view": view(),
                 "watch": time.time() - watched < 40}
 
@@ -533,7 +564,8 @@ def message():
 def merge(msg, sender):
     """Take over whatever changed more recently on the other server."""
     for p in msg["people"][:250]:
-        if not all(re.fullmatch(rx, str(p[k])) for k, rx in FIELDS.items()) or type(p["at"]) is not int:
+        if not all(re.fullmatch(rx, str(p[k])) for k, rx in FIELDS.items()) \
+                or any(type(p[k]) is not int for k in NUMBERS):
             raise ValueError("bad person")
     with lock:
         mine, changed = {p["id"]: p for p in state["people"] + state["testers"]}, False
@@ -541,14 +573,14 @@ def merge(msg, sender):
             if re.fullmatch(FIELDS["id"], pid) and int(at) > state["gone"].get(pid, 0):
                 state["gone"][pid], changed = int(at), True
         for p in msg["people"][:250]:
-            new, was = {**{k: p[k] for k in FIELDS}, "on": bool(p["on"]), "at": p["at"]}, mine.get(p["id"])
+            new, was = {**{k: p[k] for k in FIELDS}, **{k: p[k] for k in NUMBERS}, "on": bool(p["on"])}, mine.get(p["id"])
             if state["gone"].get(p["id"], 0) >= p["at"] or (was and was["at"] >= p["at"]):
                 continue
             if was:
                 was.update(new)
             else:
                 group = "testers" if p["id"].startswith("tester") else "people"
-                state[group].append({**new, "wg_n": free_wg(), "up": 0, "down": 0, "seen": 0})
+                state[group].append({**new, "wg_n": free_wg(), "up": 0, "down": 0, "seen": 0, "other": {}})
             changed = True
         state["people"] = [p for p in state["people"] if state["gone"].get(p["id"], 0) < p["at"]]
         pw = msg["password"]
@@ -557,6 +589,10 @@ def merge(msg, sender):
             state["password"], changed = {k: pw[k] for k in ("salt", "hash", "user", "at")}, True
             sessions.clear()
             failures.clear()  # a new login was set on the other server
+        for p in state["people"]:  # their traffic counts towards the same limit
+            u = msg["view"]["usage"].get(p["id"])
+            if u:
+                p["other"][sender] = int(u["up"]) + int(u["down"])
         if changed:
             commit()
         if state["remotes"].get(sender) != msg["entry"]:
@@ -792,7 +828,7 @@ def monitor():
     n = 0
     while True:
         # every: number of 30-second ticks between runs
-        for job, every, first in ((collect_stats, 1, 0), (check_cert, 2, 0), (probe, 2, 0),
+        for job, every, first in ((collect_stats, 1, 0), (enforce, 1, 0), (check_cert, 2, 0), (probe, 2, 0),
                                   (keep_relays, 1, 0), (self_test, 720, 2)):
             if n % every == first:
                 try:
@@ -883,7 +919,9 @@ def overview():
                             "host": state["remotes"][key]["host"], "online": False, "age": None})
     servers.sort(key=lambda s: (s["role"] != "iran", s["id"]))
     return {"me": my_id(), "user": state["password"]["user"], "servers": servers, "ports": {k: {"port": p, "net": n} for k, (p, n) in PROTOCOLS.items()},
+            "apps": {k: [a[:2] for a in v] for k, v in APPS.items()},
             "people": [{"id": p["id"], "name": p["name"], "on": p["on"], "token": p["token"],
+                        "used": used(p), "quota": p["quota"], "expires": p["expires"], "active": allowed(p),
                         "groups": [{"from": k, "links": [{"key": x, "text": t} for x, t in found]}
                                    for k, found in all_links(p)]} for p in state["people"]]}
 
@@ -913,6 +951,9 @@ def require_dns(domain, cdn=CLOUDFLARE):
     v4 = [ipaddress.ip_address(x) for x in found if ":" not in x]
     if v4 and all(any(x in n for n in cdn) for x in v4):
         return True
+    if v4 and all(any(x in n for n in ARVAN) for x in v4):
+        raise Fail("این دامنه پشت ابر آروان است. در بخش DNS آروان، ابر این رکورد را خاموش کن و چند دقیقه بعد دوباره بزن.",
+                   "This domain is behind the ArvanCloud CDN. Turn the cloud off for this record and try again in a few minutes.")
     now = ", ".join(sorted(found))
     raise Fail(f"{domain} الان به {now or 'هیچ آدرسی'} وصل است. یک رکورد A با مقدار {state['host']} بساز و "
                "چند دقیقه بعد دوباره بزن.", f"{domain} points to {now or 'nothing'}. Create an A record "
@@ -929,13 +970,25 @@ def cli(*args, stdin=None):
 
 
 def act_people_add(b):
-    add_person(b.get("name", ""))
+    add_person(b.get("name", ""), **limits(b))
     share()
 
 
 def act_people_toggle(b):
     p = person(b.get("id"))
     p["on"], p["at"] = not p["on"], now_ms()
+    commit()
+    share()
+
+
+def act_people_edit(b):
+    """New volume and days, counted from now. reset=1 also starts the usage from zero."""
+    p = person(b.get("id"))
+    if b.get("reset"):
+        p["start"] += used(p)
+    else:
+        p.update(limits(b))
+    p["at"] = now_ms()
     commit()
     share()
 
@@ -1108,7 +1161,8 @@ def act_scan(b):
 
 
 ACTIONS = {
-    "people/add": act_people_add, "people/toggle": act_people_toggle, "people/delete": act_people_delete,
+    "people/add": act_people_add, "people/toggle": act_people_toggle, "people/edit": act_people_edit,
+    "people/delete": act_people_delete,
     "protocol": act_protocol, "sni": act_sni, "domain": act_domain, "clean": act_clean,
     "sites/add": act_site_add, "sites/delete": act_site_delete, "tunnel/use": act_tunnel_use,
     "tunnel/add": act_tunnel_add, "tunnel/remove": act_tunnel_remove, "tunnel/exit": act_exit,
@@ -1158,68 +1212,167 @@ NAMES = {"reality": "Reality", "ws": "WebSocket", "hysteria": "Hysteria2",
          "wireguard": "WireGuard", "shadowsocks": "Shadowsocks"}
 
 
+APPS = {  # name, where to get it, deep link that adds a subscription
+    "android": [("v2rayNG", "https://github.com/2dust/v2rayNG/releases/latest", "v2rayng://install-sub?url={enc}#{name}"),
+                ("V2Box", "https://play.google.com/store/apps/details?id=dev.hexasoftware.v2box",
+                 "v2box://install-sub?url={enc}&name={name}"),
+                ("Hiddify", "https://github.com/hiddify/hiddify-app/releases/latest", "hiddify://import/{url}#{name}")],
+    "ios": [("V2Box", "https://apps.apple.com/app/id6446814690", "v2box://install-sub?url={enc}&name={name}"),
+            ("Streisand", "https://apps.apple.com/app/id6450534064", "streisand://import/{enc}"),
+            ("Hiddify", "https://apps.apple.com/app/id6596777532", "hiddify://import/{url}#{name}")],
+    "windows": [("v2rayN", "https://github.com/2dust/v2rayN/releases/latest", ""),
+                ("Hiddify", "https://github.com/hiddify/hiddify-app/releases/latest", "hiddify://import/{url}#{name}"),
+                ("Clash Verge", "https://github.com/clash-verge-rev/clash-verge-rev/releases/latest",
+                 "clash://install-config?url={enc}%3Ftype%3Dclash&name={name}")],
+    "mac": [("V2Box", "https://apps.apple.com/app/id6446814690", "v2box://install-sub?url={enc}&name={name}"),
+            ("v2rayN", "https://github.com/2dust/v2rayN/releases/latest", ""),
+            ("Hiddify", "https://github.com/hiddify/hiddify-app/releases/latest", "hiddify://import/{url}#{name}")],
+}
+
+
+def amount(b):
+    return f"{b / 10 ** 9:.1f}".removesuffix(".0") + " GB" if b >= 10 ** 9 else f"{b // 10 ** 6} MB"
+
+
+def days_left(p):
+    return max(0, -int((time.time() - p["expires"]) // 86400)) if p["expires"] else None
+
+
+def sub_url(p):
+    """Apps refuse a self-signed address, so a subscription needs a domain with a certificate."""
+    return f"{public_url()}/u/{p['token']}/sub" if state["domain"] and live["cert"] else ""
+
+
+def status_line(p):
+    """Name of the first, fake entry of a subscription: what is left, visible in every app."""
+    if not allowed(p):
+        return "⛔ تمام شده، تمدید لازم است"
+    volume = f"{amount(p['quota'] - used(p))} مانده" if p["quota"] else "حجم نامحدود"
+    days = f"{days_left(p)} روز مانده" if p["expires"] else "بدون تاریخ پایان"
+    return f"{volume} | {days}"
+
+
+def subscription(p):
+    out = [f"vless://{'0' * 8}-0000-4000-a000-{'0' * 12}@127.0.0.1:1?encryption=none&security=none&type=tcp"
+           f"#{quote(status_line(p), safe='')}"]
+    if allowed(p):
+        out += [t for _, found in all_links(p) for k, t in found if k != "wireguard"]
+    return "\n".join(out)
+
+
+def clash(p):
+    """The same servers for Clash (mihomo) apps. JSON is valid YAML."""
+    proxies = []
+    for key, e in entries() if allowed(p) else []:
+        where = "Iran" if key == "iran" else "Direct"
+        host = e["host"] if e["cdn"] or not e["domain"] else e["domain"]
+        for x in e["on"]:
+            port, _ = PROTOCOLS[x]
+            base = {"name": f"{where} {NAMES[x]}", "server": host, "port": port, "udp": True}
+            if x == "reality":
+                base.update({"type": "vless", "uuid": p["uuid"], "flow": "xtls-rprx-vision", "network": "tcp", "tls": True,
+                             "servername": e["sni"], "client-fingerprint": "chrome",
+                             "reality-opts": {"public-key": e["pbk"], "short-id": e["sid"]}})
+            elif x == "ws":
+                base.update({"type": "vless", "server": e["clean"] or e["domain"], "port": e["port"], "uuid": p["uuid"],
+                             "network": "ws", "tls": True, "servername": e["domain"], "client-fingerprint": "chrome",
+                             "ws-opts": {"path": e["ws_path"], "headers": {"Host": e["domain"]}}})
+            elif x == "hysteria":
+                base.update({"type": "hysteria2", "password": p["uuid"], "sni": "alirewa.local", "alpn": ["h3"],
+                             "skip-cert-verify": True, "fingerprint": e["cert"]})
+            elif x == "shadowsocks":
+                base.update({"type": "ss", "cipher": SS_METHOD, "password": f"{e['ss']}:{p['ss']}"})
+            elif e["wg_n"].get(p["id"]):
+                base.update({"type": "wireguard", "ip": f"{WG_NET}{e['wg_n'][p['id']]}", "private-key": p["wg_priv"],
+                             "public-key": e["wg_pub"], "allowed-ips": ["0.0.0.0/0"], "mtu": 1280})
+            else:
+                continue
+            proxies.append(base)
+    names = [x["name"] for x in proxies]
+    groups = [{"name": "AlirewaPanel", "type": "select", "proxies": ["Auto", *names]},
+              {"name": "Auto", "type": "url-test", "url": "https://www.gstatic.com/generate_204", "interval": 300,
+               "proxies": names}] if names else []
+    return json.dumps({"mixed-port": 7890, "mode": "rule", "proxies": proxies, "proxy-groups": groups,
+                       "rules": ["DOMAIN-SUFFIX,ir,DIRECT", "MATCH,AlirewaPanel"] if names else ["MATCH,DIRECT"]},
+                      ensure_ascii=False, indent=1)
+
+
 WORDS = {
     "fa": {"dir": "rtl", "title": "اتصال", "lead": "این صفحه فقط مال خودت است. لینکش را برای کسی نفرست.",
-           "other": "English", "otherlang": "en", "device": "دستگاه", "android": "اندروید", "ios": "آیفون", "windows": "ویندوز", "mac": "مک",
-           "install": "{} را نصب کن", "copy1": "از «راه‌های اتصال» پایین همین صفحه، لینک اول را کپی کن",
-           "android3": "در برنامه دکمهٔ + را بزن، وارد کردن از کلیپ‌بورد را انتخاب کن و وصل شو",
-           "windows3": "در برنامه {} را بزن و پروکسی سیستم را روشن کن",
-           "wgfile": "پایین همین صفحه، فایل {} را بگیر و با همان برنامه باز کن", "wgon": "کلید اتصال را روشن کن",
-           "ways": "راه‌های اتصال", "waysnote": "اگر یکی وصل نشد، بعدی را امتحان کن.",
-           "iran": "از سرور ایران", "iran_about": "اول این‌ها را امتحان کن. وقتی اینترنت خارج محدود است هم وصل می‌شوند.",
-           "direct": "مستقیم به خارج", "direct_about": "اگر سرور ایران قطع بود، از این‌ها استفاده کن.",
-           "file": "گرفتن فایل", "copy": "کپی لینک", "qr": "کد QR",
-           "sub": "برنامه‌هایی که اشتراک دارند همهٔ لینک‌ها را از یک آدرس می‌گیرند و به‌روز نگه می‌دارند.",
-           "subcopy": "کپی لینک اشتراک", "copied": "کپی شد", "copythis": "این متن را کپی کن",
+           "other": "English", "otherlang": "en", "device": "دستگاه", "android": "اندروید", "ios": "آیفون",
+           "windows": "ویندوز", "mac": "مک", "volume": "حجم مانده", "time": "زمان مانده", "of": "{} از {}",
+           "nolimit": "نامحدود", "days": "{} روز", "over": "اعتبارت تمام شده. برای تمدید به مدیر خبر بده.",
+           "apps": "راه‌اندازی در دو قدم", "appsnote": "یک برنامه را نصب کن، بعد «وارد کردن» را بزن. همهٔ سرورها خودکار اضافه و به‌روز می‌شوند.",
+           "appscopy": "یک برنامه را نصب کن، همه را کپی کن و در برنامه «وارد کردن از کلیپ‌بورد» را بزن.",
+           "install": "نصب", "import": "وارد کردن", "copyall": "کپی همه", "subcopy": "کپی لینک اشتراک",
+           "ways": "لینک‌های جدا", "waysnote": "فقط اگر راه بالا جواب نداد.",
+           "iran": "از سرور ایران", "direct": "مستقیم به خارج",
+           "file": "گرفتن فایل", "copy": "کپی لینک", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن را کپی کن",
            "yes": "این دستگاه الان از وی‌پی‌ان رد می‌شود", "no": "این دستگاه الان به وی‌پی‌ان وصل نیست"},
     "en": {"dir": "ltr", "title": "Connect", "lead": "This page is only for you. Do not share its link.",
-           "other": "فارسی", "otherlang": "fa", "device": "Device", "android": "Android", "ios": "iPhone", "windows": "Windows", "mac": "Mac",
-           "install": "Install {}", "copy1": "Copy the first link under “Ways to connect” below",
-           "android3": "In the app tap +, choose import from clipboard, then connect",
-           "windows3": "In the app press {} and turn on the system proxy",
-           "wgfile": "Get the {} file below and open it with the app", "wgon": "Turn the connection on",
-           "ways": "Ways to connect", "waysnote": "If one does not connect, try the next.",
-           "iran": "Through the Iran server", "iran_about": "Try these first. They also work when foreign internet is restricted.",
-           "direct": "Straight to the foreign server", "direct_about": "Use these if the Iran server is down.",
-           "file": "Get file", "copy": "Copy link", "qr": "QR code",
-           "sub": "Apps with subscriptions fetch every link from one address and keep them up to date.",
-           "subcopy": "Copy subscription link", "copied": "Copied", "copythis": "Copy this text",
+           "other": "فارسی", "otherlang": "fa", "device": "Device", "android": "Android", "ios": "iPhone",
+           "windows": "Windows", "mac": "Mac", "volume": "Data left", "time": "Time left", "of": "{} of {}",
+           "nolimit": "Unlimited", "days": "{} days", "over": "Your plan has ended. Ask the admin to renew it.",
+           "apps": "Set up in two steps", "appsnote": "Install one app, then press Import. Every server is added and stays up to date.",
+           "appscopy": "Install one app, copy everything, then choose import from clipboard in the app.",
+           "install": "Install", "import": "Import", "copyall": "Copy all", "subcopy": "Copy subscription link",
+           "ways": "Separate links", "waysnote": "Only if the way above does not work.",
+           "iran": "Through the Iran server", "direct": "Straight to the foreign server",
+           "file": "Get file", "copy": "Copy link", "qr": "QR code", "copied": "Copied", "copythis": "Copy this text",
            "yes": "This device is going through the VPN", "no": "This device is not connected to the VPN"},
 }
 
 
 def person_page(p, lang):
-    w = WORDS[lang]
+    w, sub = WORDS[lang], sub_url(p)
+    fa = str.maketrans("0123456789.", "۰۱۲۳۴۵۶۷۸۹٫") if lang == "fa" else {}
+
+    def size(b):
+        text = amount(b).translate(fa)
+        return text.replace("GB", "گیگابایت").replace("MB", "مگابایت") if lang == "fa" else text
+
+    def meter(label, text, left, full):
+        bar = f'<progress value="{left}" max="{full}" aria-label="{label}"></progress>' if full else ""
+        return f'<div class="stack"><span class="small">{label}</span><strong class="big">{text}</strong>{bar}</div>'
     with open(WEB + "/person.html", encoding="utf-8") as f:
         page = f.read()
-    groups, found = [], all_links(p)
+    left = max(0, p["quota"] - used(p))
+    usage = meter(w["volume"], w["of"].format(size(left), size(p["quota"])) if p["quota"] else w["nolimit"], left, p["quota"])
+    days = days_left(p)
+    usage += meter(w["time"], w["nolimit"] if days is None else w["days"].format(str(days).translate(fa)), days or 0,
+                   max(30, days) if days is not None else 0)
+    over = "" if allowed(p) else f'<p class="callout callout--warn">{w["over"]}</p>'
+    found = all_links(p)
+    url = sub or "\n".join(t for _, items in found for k, t in items if k != "wireguard")
+    copy = (f'<button class="btn{{}}" type="button" data-copy="{html.escape(url)}">{w["subcopy"] if sub else w["copyall"]}</button>')
+    guides = ""
+    for device, apps in APPS.items():
+        rows = []
+        for name, get, deep in apps:
+            deep = sub and deep.format(enc=quote(sub, safe=""), url=sub, name="AlirewaPanel")
+            add = f'<a class="btn btn--primary" href="{html.escape(deep)}">{w["import"]}</a>' if deep else copy.format(" btn--primary")
+            rows.append(f'<li class="config"><strong><bdi>{name}</bdi></strong><div class="actions">'
+                        f'<a class="btn" href="{html.escape(get)}" target="_blank" rel="noreferrer">{w["install"]}</a>{add}</div></li>')
+        guides += f'<ul class="configs" data-for="{device}" hidden>{"".join(rows)}</ul>'
+    subscribe = (f'<div class="config"><span>{w["subcopy"]}</span><div class="actions">{copy.format("")}'
+                 f'<button class="btn btn--quiet" type="button" data-qr="{p["token"]}/sub/sub.svg" aria-expanded="false">{w["qr"]}</button>'
+                 f'</div><img class="qr" alt="{w["qr"]}" hidden></div>') if sub else ""
+    groups = []
     for where, items in found:
         rows = []
         for key, text in items:
             at = f"{p['token']}/{where}"
             rows.append(
-                f'<li class="config"><h4><bdi>{NAMES[key]}</bdi></h4><div class="actions">' +
+                f'<li class="config"><bdi>{NAMES[key]}</bdi><div class="actions">' +
                 (f'<a class="btn" href="{at}/alirewa.conf" download>{w["file"]}</a>' if key == "wireguard" else
                  f'<button class="btn" type="button" data-copy="{html.escape(text)}">{w["copy"]}</button>') +
                 f'<button class="btn btn--quiet" type="button" data-qr="{at}/{key}.svg" '
                 f'aria-expanded="false">{w["qr"]}</button></div>'
                 f'<img class="qr" alt="{w["qr"]}, {NAMES[key]}" hidden></li>')
-        kind = "iran" if where == "iran" else "direct"
-        head = f'<h3>{w[kind]}</h3><p class="note">{w[kind + "_about"]}</p>' if len(found) > 1 else ""
+        head = f'<h3>{w["iran" if where == "iran" else "direct"]}</h3>' if len(found) > 1 else ""
         groups.append(f'<div class="group">{head}<ul class="configs">{"".join(rows)}</ul></div>')
-    sub = ""
-    if state["domain"] and live["cert"]:
-        url = html.escape(f"{public_url()}/u/{p['token']}/sub")
-        sub = (f'<div class="group"><p class="note">{w["sub"]}</p>'
-               f'<div class="actions"><button class="btn" type="button" data-copy="{url}">{w["subcopy"]}</button></div></div>')
-    wg, ng, n = ("<bdi>WireGuard</bdi>", '<a href="https://github.com/2dust/v2rayNG/releases" rel="noreferrer"><bdi>v2rayNG</bdi></a>',
-                 '<a href="https://github.com/2dust/v2rayN/releases" rel="noreferrer"><bdi>v2rayN</bdi></a>')
-    apple = [w["install"].format(wg + " (<bdi>App Store</bdi>)"), w["wgfile"].format(wg), w["wgon"]]
-    guides = {"android": [w["install"].format(ng), w["copy1"], w["android3"]], "ios": apple,
-              "windows": [w["install"].format(n), w["copy1"], w["windows3"].format('<bdi dir="ltr">Ctrl+V</bdi>')], "mac": apple}
-    steps = "".join(f'<ol class="steps" data-for="{d}" hidden>' + "".join(f"<li>{x}</li>" for x in g) + "</ol>"
-                    for d, g in guides.items())
-    values = {**w, "lang": lang, "steps": steps, "configs": "".join(groups), "subscribe": sub, "name": html.escape(p["name"])}
+    values = {**w, "lang": lang, "guides": guides, "configs": "".join(groups), "subscribe": subscribe, "usage": usage,
+              "over": over, "how": w["appsnote"] if sub else w["appscopy"], "name": html.escape(p["name"])}
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], page)
 
 
@@ -1320,9 +1473,17 @@ class Handler(BaseHTTPRequestHandler):
             own |= {s["ip"] for s in tunnel_servers()} | {e["host"] for e in state["remotes"].values()}
             return self.json(200, {"vpn": self.client() in own})
         if rest == "/sub":
-            body = "\n".join(t for _, found in all_links(p) for k, t in found if k != "wireguard")
-            return self.reply(200, base64.b64encode(body.encode()),
-                              extra=[("Profile-Title", "Alirewa"), ("Profile-Update-Interval", "12")])
+            if "text/html" in self.headers.get("Accept", ""):  # opened in a browser: show the page
+                return self.reply(302, extra=[("Location", f"/u/{token}")])
+            agent = self.headers.get("User-Agent", "")
+            kind = parse_qs(urlsplit(self.path).query).get("type", [""])[0]
+            info = f"upload=0; download={used(p)}; total={p['quota']}; expire={p['expires']}"
+            extra = [("Subscription-Userinfo", info), ("Profile-Update-Interval", "6"),
+                     ("Profile-Title", "base64:" + base64.b64encode(b"AlirewaPanel").decode()),
+                     ("Profile-Web-Page-Url", f"{public_url()}/u/{token}")]
+            if kind == "clash" or (not kind and re.search(r"clash|mihomo|stash", agent, re.I)):
+                return self.reply(200, clash(p), "text/yaml", extra)
+            return self.reply(200, base64.b64encode(subscription(p).encode()), extra=extra)
         m = re.fullmatch(r"/([\w-]+)/alirewa\.conf", rest)
         text = m and link_text(p, m.group(1), "wireguard")
         if text:
@@ -1418,14 +1579,17 @@ def main():
         print(init(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else ""))
         apply_users()
         apply_caddy()
+        save()
     elif cmd == "apply":
         load()
         apply_users()
         apply_caddy()
-    elif cmd == "url":
+        save()
+    elif cmd in ("url", "urls"):  # this panel, or the panels of all linked servers
         load()
         check_cert()
-        print(f"{public_url()}/{state['base']}/")
+        for key, e in entries() if cmd == "urls" else [(my_id(), entry())]:
+            print(f"{'Iran:     ' if key == 'iran' else 'Foreign:  '}{e['panel']}" if cmd == "urls" else e["panel"])
     elif cmd == "login":  # new username and password; empty means keep and random
         load()
         new = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else secrets.token_urlsafe(9)
@@ -1449,6 +1613,7 @@ def main():
             print("site", t["key"], "direct=" + str(t["direct"]), "vpn=" + str(t["vpn"]))
     elif cmd == "serve":
         load()
+        check_cert()
         threading.Thread(target=monitor, daemon=True).start()
         ThreadingHTTPServer.daemon_threads = True
         ThreadingHTTPServer(("127.0.0.1", PANEL), Handler).serve_forever()

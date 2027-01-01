@@ -55,7 +55,7 @@ setup() {
   iptables -A LINK -i ve-iran -j REJECT
   iptables -A LINK -i ve-foreign -j ACCEPT
   iptables -A LINK -o ve-foreign -j ACCEPT
-  linked() { in_m iran timeout 2 bash -c "echo >/dev/tcp/$F/9" 2>&1 | grep -q refused; }
+  linked() { [[ $(in_m iran timeout 2 bash -c "echo >/dev/tcp/$F/9" 2>&1 || true) == *refused* ]]; }
   for _ in $(seq 10); do linked && break; sleep 1; done
   linked || { echo "test network is broken"; ip -br a; in_m iran ip -br a; in_m foreign ip -br a; exit 1; }
 }
@@ -145,7 +145,7 @@ check "foreign: every protocol connects" all_ok foreign
 for x in reality hysteria shadowsocks wireguard; do check "foreign tested $x" grep -q "main-$x OK" /tmp/check; done
 check "the two panels are linked" soon api_is iran "S['main']['online'] and S['iran']['online']"
 check "foreign panel shows the iran server live" soon api_is foreign "S['iran']['online'] and S['iran']['tunnel']['exit_ip'] and S['iran']['machine']['ram']"
-check "first person came over from the foreign server" api_is iran "len(names) == 1"
+check "first person came over from the foreign server" api_is iran "names == ['me']"
 check "both ways in every list of links" api_is foreign "[g['from'] for g in d['people'][0]['groups']] == ['iran', 'main']"
 check "iran: every protocol connects, both ways" all_ok iran
 for x in iran-hysteria iran-shadowsocks iran-wireguard main-reality main-hysteria main-shadowsocks main-wireguard; do check "iran tested $x" grep -q "$x OK" /tmp/check; done
@@ -175,16 +175,53 @@ check "disguise site changes" api foreign sni '{"sni":"www.nvidia.com"}'
 
 PAGE=$(api iran state | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['servers'][0]['pages']+[p for p in d['people'] if '<b>' in p['name']][0]['token'])")
 check "family page opens and is escaped" bash -c "curl -kfsS '$PAGE' | grep -q 'مامان &lt;b&gt;'"
-check "family page in English" bash -c "curl -kfsS '$PAGE?lang=en' | grep -q 'Ways to connect'"
+check "family page in English" bash -c "curl -kfsS '$PAGE?lang=en' | grep -q 'Set up in two steps'"
 check "family page says vpn or not" bash -c "curl -kfsS '$PAGE/me' | grep -q vpn"
 check "QR code" bash -c "curl -kfsS '$PAGE/iran/wireguard.svg' | grep -q '<svg'"
 check "wireguard file" bash -c "curl -kfsS '$PAGE/main/alirewa.conf' | grep -q PrivateKey"
-check "subscription has every link" bash -c "curl -kfsS '$PAGE/sub' | base64 -d | grep -c : | grep -qE '^[67]$'"
+check "subscription has every link" bash -c "curl -kfsS '$PAGE/sub' | base64 -d | grep -c : | grep -qE '^[78]$'"
+check "subscription says what is left" bash -c "curl -kfsSi '$PAGE/sub' | grep -i 'subscription-userinfo: upload=0; download='"
+check "browser sees a page, not the subscription" bash -c "curl -kfsSi -H 'Accept: text/html' '$PAGE/sub' | grep -i '^location: /u/'"
+check "clash app accepts its subscription" bash -c "
+  curl -fsSL https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-linux-amd64-compatible-v1.19.36.gz | gunzip >/tmp/mihomo && chmod +x /tmp/mihomo
+  curl -kfsS -A clash-verge/2 '$PAGE/sub' >/tmp/clash.yaml && grep -q hysteria2 /tmp/clash.yaml && /tmp/mihomo -t -d /tmp -f /tmp/clash.yaml"
 check "same page works on the foreign server" curl -kfsS -o /dev/null "${PAGE/$I/$F}"
 check "panel link is not reachable from outside" not curl -kfsS -d '{"secret":"x","people":[]}' "https://$F:2096/sync"
 ID=$(api iran state | python3 -c "import json,sys; print([p['id'] for p in json.load(sys.stdin)['people'] if '<b>' in p['name']][0])")
 check "delete a person on foreign" api foreign people/delete "{\"id\":\"$ID\"}"
 check "gone on iran too" soon not curl -kfsS "$PAGE"
+
+echo "--- volume and days"
+BID=$(api iran state | python3 -c "import json,sys; print([p['id'] for p in json.load(sys.stdin)['people'] if p['name']=='بابا'][0])")
+cat >/srv/iran/root/client.py <<'PY'
+import json, sys
+sys.path.insert(0, "/opt/alirewa-tunnel/panel"); sys.dont_write_bytecode = True
+import panel as P
+P.load()
+p = next(x for x in P.state["people"] if x["id"] == sys.argv[1])
+json.dump({"inbounds": [{"listen": "127.0.0.1", "port": 2401, "protocol": "socks"}],
+           "outbounds": [P.client_outbound("shadowsocks", p, P.entry(), "127.0.0.1")]}, open("/tmp/u.json", "w"))
+PY
+in_m iran python3 /root/client.py "$BID"
+in_m iran systemd-run -q --unit=user /opt/alirewa-tunnel/xray run -c /tmp/u.json
+use_it() { in_m iran curl -fsS -m 10 -x socks5h://127.0.0.1:2401 -o /dev/null https://www.gstatic.com/generate_204; }
+user_is() { api_is "$1" "[p['active'] for p in d['people'] if p['id'] == '$BID'] == [$2]"; }
+slow() { local _; for _ in $(seq 50); do if "$@" >/tmp/soon 2>&1; then return 0; fi; sleep 2; done; cat /tmp/soon; return 1; }
+check "bad volume refused" not api iran people/edit "{\"id\":\"$BID\",\"gb\":\"x\"}"
+check "set 30 GB and 30 days" api iran people/edit "{\"id\":\"$BID\",\"gb\":\"30\",\"days\":\"30\"}"
+check "limits reach the other server" soon api_is foreign "[p['quota'] for p in d['people'] if p['id'] == '$BID'] == [30 * 10**9]"
+check "user connects" slow use_it
+check "set a tiny volume" api foreign people/edit "{\"id\":\"$BID\",\"gb\":\"0.000001\"}"
+use_it || true
+check "used up: cut off on iran" slow user_is iran False
+check "used up: cut off on foreign too" slow user_is foreign False
+slow not use_it >/dev/null || true
+check "the connection really stops" not use_it
+check "reset the usage" api foreign people/edit "{\"id\":\"$BID\",\"reset\":1}"
+check "active again on iran" slow user_is iran True
+check "no limit again" api iran people/edit "{\"id\":\"$BID\",\"gb\":\"\",\"days\":\"\"}"
+check "user connects again" slow use_it
+in_m iran systemctl stop user
 
 echo "--- tunnel cut: each panel keeps working alone"
 cut -i ve-iran -o ve-foreign; cut -i ve-foreign -o ve-iran

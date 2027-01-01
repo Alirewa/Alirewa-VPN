@@ -16,21 +16,23 @@
   </header>
   <p class="note">{{lead}}</p>
   <p id="me" class="callout" role="status" hidden></p>
-  <section class="card" aria-label="{{device}}">
+  {{over}}
+  <section class="card pair pair--tight">{{usage}}</section>
+  <section class="card">
+    <div class="stack"><h2>{{apps}}</h2><p class="note">{{how}}</p></div>
     <div class="seg seg--four" role="group" aria-label="{{device}}">
       <button type="button" data-device="android">{{android}}</button>
       <button type="button" data-device="ios">{{ios}}</button>
       <button type="button" data-device="windows">{{windows}}</button>
       <button type="button" data-device="mac">{{mac}}</button>
     </div>
-    {{steps}}
-  </section>
-  <section class="card">
-    <h2>{{ways}}</h2>
-    <p class="note">{{waysnote}}</p>
-    {{configs}}
+    {{guides}}
     {{subscribe}}
   </section>
+  <details class="card">
+    <summary><strong>{{ways}}</strong> <span class="note">{{waysnote}}</span></summary>
+    {{configs}}
+  </details>
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/assets/person.js"></script>

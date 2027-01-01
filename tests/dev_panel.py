@@ -44,10 +44,9 @@ build(other, hosts[other])
 theirs, their_entry, their_id = copy.deepcopy(P.view()), P.entry(), P.my_id()
 build(role, hosts[role])
 P.state["people"] = []
-for name, used, seen in (("مامان", 4.2e9, 20), ("بابا", 9e8, 7200), ("Sara", 0, 0)):
-    P.add_person(name, apply=False)
-    P.state["people"][-1].update(down=int(used), seen=int(time.time()) - seen if seen else 0)
-P.state["people"][2]["on"] = False
+P.state["domain"], P.live["cert"] = "ir.example.com", True
+P.add_person("me", apply=False, quota=30 * 10 ** 9, expires=int(time.time()) + 30 * 86400 - 60)
+P.state["people"][0].update(down=int(4.2e9), seen=int(time.time()) - 20)
 their_entry["wg_n"] = {p["id"]: p["wg_n"] for p in P.state["people"]}
 P.state["remotes"] = {their_id: their_entry}
 P.peers[their_id] = {"view": theirs, "at": time.time() + 10 ** 6, "watch": False}
@@ -55,4 +54,5 @@ P.state["password"] = {**P.hash_password("preview-only"), "user": "admin", "at":
 P.state["base"] = "dev"
 P.save()
 P.qr_svg = lambda t: b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M1 1h3v3H1zM5 1h3v3H5zM1 5h3v3H1z"/></svg>'
-P.ThreadingHTTPServer(("127.0.0.1", P.PANEL), P.Handler).serve_forever()
+if __name__ == "__main__":
+    P.ThreadingHTTPServer(("127.0.0.1", P.PANEL), P.Handler).serve_forever()

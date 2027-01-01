@@ -494,7 +494,7 @@ apply_config() { # build, validate, then swap; a bad config never replaces a goo
 
 panel() { python3 -I "$APP/panel/panel.py" "$@"; }
 
-setup_panel() { # role host
+setup_panel() { # role host sni domain
   local pw="" p
   say "Setting up the web panel"
   if [[ ! -f $ETC/users-cert.pem ]]; then
@@ -515,9 +515,11 @@ setup_panel() { # role host
   if [[ -f $ETC/panel.json ]]; then panel apply; else pw=$(panel init "$1" "$2" "${3:-}"); fi
   systemctl restart caddy alirewa-panel
   for p in $USER_PORTS; do open_port "$p"; done
+  first_domain "$2" "${4:-}"
   echo
   echo "=================================================================="
   echo "  Panel:     $(panel url)"
+  other_panels
   if [[ -n $pw && -z ${token:-} ]]; then
     echo "  Username:  admin"
     echo "  Password:  $pw"
@@ -558,15 +560,16 @@ keypair() { # prints: private public
 }
 
 cmd_foreign() {
-  local iran_ip="" name="main" ip="" sni="" pr=443 px=8443 ph=443 pv=2087 force=0
+  local domain="" iran_ip="" name="main" ip="" sni="" pr=443 px=8443 ph=443 pv=2087 force=0
   while (($#)); do
     case "$1" in
       --force) force=1; shift; continue ;;
-      --iran-ip|--name|--public-ip|--sni|--reality-port|--xhttp-port|--hysteria-port|--reverse-port)
+      --domain|--iran-ip|--name|--public-ip|--sni|--reality-port|--xhttp-port|--hysteria-port|--reverse-port)
         [[ $# -ge 2 ]] || die "$1 needs a value" ;;
       *) die "Unknown option: $1" ;;
     esac
     case "$1" in
+      --domain) domain=$2 ;;
       --iran-ip) iran_ip=$2 ;;
       --name) name=$2 ;;
       --public-ip) ip=$2 ;;
@@ -580,7 +583,10 @@ cmd_foreign() {
   done
   [[ ! -d $ETC/servers ]] || die "This machine is already set up as the Iran side."
   if [[ -f $ETC/server.json && $force == 0 ]]; then
-    { echo "Already installed: updating, people and settings stay."; cmd_update; return; }
+    echo "Already installed: updating, users and settings stay."
+    cmd_update
+    [[ -z $domain ]] || cmd_domain "$domain"
+    return
   fi
   [[ $name =~ ^[a-zA-Z0-9]{1,16}$ ]] && [[ $name != iran ]] || die "--name: letters and digits only, not iran"
   [[ -z $sni || $sni =~ ^[a-zA-Z0-9.-]+$ ]] || die "--sni: not a valid domain"
@@ -632,7 +638,7 @@ EOF
   apply_config
   open_port "$pr/tcp"; open_port "$px/tcp"; open_port "$ph/udp"
   ok "Tunnel side is ready."
-  setup_panel foreign "$ip"
+  setup_panel foreign "$ip" "" "$domain"
   echo
   echo "  NEXT: on the Iran server run the same installer, choose Iran, and paste this token."
   echo "  The token is a secret. Anyone who has it can use your server."
@@ -659,10 +665,11 @@ add_token() {
 }
 
 cmd_iran() {
-  local token="" ip="" sni=""
+  local domain="" token="" ip="" sni=""
   while (($#)); do
     [[ $# -ge 2 ]] || die "$1 needs a value"
     case "$1" in
+      --domain) domain=$2 ;;
       --token) token=$2 ;;
       --public-ip) ip=$2 ;;
       --sni) sni=$2 ;;
@@ -672,10 +679,11 @@ cmd_iran() {
   done
   [[ ! -f $ETC/server.json ]] || die "This machine is already set up as the foreign side."
   if [[ -f $ETC/panel.json ]]; then
-    echo "Already installed: updating, people and settings stay."
+    echo "Already installed: updating, users and settings stay."
     if [[ -n $token ]]; then add_token "$token"; fi
     cmd_update
     [[ -z $token ]] || use_tunnel
+    [[ -z $domain ]] || cmd_domain "$domain"
     return
   fi
   if [[ -z $token && -t 0 ]]; then
@@ -703,7 +711,35 @@ cmd_iran() {
   else
     warn "No token: this server works alone. Filtered sites stay closed until you add a foreign server."
   fi
-  setup_panel iran "$ip" "$sni"
+  setup_panel iran "$ip" "$sni" "$domain"
+}
+
+# Optional during install: connect the domain and get its certificate right away.
+first_domain() { # ip domain
+  local d=$2
+  if [[ -z $d && -t 0 ]]; then
+    echo
+    echo "  A domain gives the panel a trusted certificate, and turns on subscription links."
+    echo "  Before you type it: its A record must be $1, with the CDN cloud off,"
+    echo "  and TCP 80 must be open in the provider firewall."
+    d=$(ask "  Domain of this server, like ir.example.com (Enter skips): ")
+  fi
+  while [[ -n $d ]]; do
+    if cmd_domain "$d"; then return 0; fi
+    [[ -t 0 ]] || break
+    d=$(ask "  Fix the record, then type the domain again (Enter skips): ")
+  done
+}
+
+# The links of the other servers, known a few seconds after the two panels meet.
+other_panels() {
+  local _ found
+  [[ -n ${token:-} ]] || return 0
+  for _ in $(seq 15); do
+    found=$(panel urls | grep '^Foreign' || true)
+    if [[ -n $found ]]; then echo "  ${found//$'\n'/$'\n'  }"; return 0; fi
+    sleep 2
+  done
 }
 
 ask() { local a; read -rp "$1" a || exit 0; printf '%s' "$a"; }
