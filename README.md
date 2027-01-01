@@ -79,6 +79,8 @@ This is optional, but the subscription link needs it. Create one A record for ea
 
 Leave the CDN or proxy **off** for both records. On ArvanCloud that means the cloud icon is grey.
 
+Use subdomains for the panels. Point the main domain to the Iran server if you want a ready-made website on it.
+
 ### Step 2: open the ports
 
 Do this in your provider's firewall:
@@ -98,7 +100,7 @@ curl -LO https://github.com/Alirewa/Alirewa-VPN/raw/main/install.sh
 bash install.sh foreign
 ```
 
-It asks for the Iran server's IP and for this server's domain. At the end it prints the panel link, your login and a token that starts with `AT1`. **Treat the token like a password.**
+It asks for the Iran server's IP and for a subdomain for this server. At the end it prints the panel link, your login and a token that starts with `AT1`. **Treat the token like a password.**
 
 Only have this one server? Use `bash install.sh single` instead, and skip the next step.
 
@@ -109,7 +111,7 @@ curl -LO https://github.com/Alirewa/Alirewa-VPN/raw/main/install.sh
 bash install.sh iran
 ```
 
-Paste the token, enter the domain, and the two servers find each other. The login is the same on both.
+Paste the token, enter the subdomain, and the two servers find each other. It can also put a ready-made website on your main domain. The login is the same on both.
 
 <details>
 <summary>GitHub doesn't open from the Iran server?</summary>

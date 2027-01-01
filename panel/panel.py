@@ -1272,12 +1272,27 @@ def clean_domain(value):
     return d
 
 
+def public_dns(domain):
+    """What the big public resolvers say. The one of this server can be hours behind after a change."""
+    proxy, found = ["-x", f"socks5h://127.0.0.1:{SOCKS}"] if tunnel_servers() else [], set()
+    for url in ("https://dns.google/resolve", "https://cloudflare-dns.com/dns-query"):
+        out = run(["curl", "-fsS", "-m", "6", *proxy, "-H", "accept: application/dns-json", f"{url}?name={domain}&type=A"])[1]
+        try:
+            found |= {str(ipaddress.ip_address(a["data"])) for a in json.loads(out).get("Answer", []) if a["type"] == 1}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+    return found
+
+
 def require_dns(domain, cdn=CLOUDFLARE):
     """The domain must point here, or to a CDN in front of us. Returns True for a CDN."""
     try:
         found = {a[4][0] for a in socket.getaddrinfo(domain, 80, type=socket.SOCK_STREAM)}
     except OSError:
         found = set()
+    if state["host"] not in found:
+        public = public_dns(domain)
+        found = public if state["host"] in public else found or public
     if state["host"] in found:
         return False
     v4 = [ipaddress.ip_address(x) for x in found if ":" not in x]
@@ -2222,6 +2237,9 @@ def main():
         apply_users()
         apply_caddy()
         save()
+    elif cmd == "host":
+        load()
+        print(state["host"])
     elif cmd in ("url", "urls"):  # this panel, or the panels of all linked servers
         load()
         check_cert()

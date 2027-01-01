@@ -13,7 +13,7 @@ P.self_test = P.act_scan = lambda *a: time.sleep(1)
 P.run = lambda *a, **k: (0, "sample log line\n" * 5, "")
 P.job_state = lambda unit: ""
 P.start_job = lambda *a: None
-P.version = lambda: "0.4.0"
+P.version = lambda: "0.4.1"
 P.api = lambda *a, stdin=None: None
 P.APP = root
 P.SITES = P.ETC + "/sites"

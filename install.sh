@@ -8,7 +8,7 @@
 #   bash install.sh single     one server only, no tunnel
 set -euo pipefail
 
-VERSION="0.4.0"
+VERSION="0.4.1"
 XRAY_VERSION="v26.12.22"
 SHA_AMD64="70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e"
 SHA_ARM64="8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6"
@@ -25,10 +25,18 @@ USERS_UNIT=/etc/systemd/system/alirewa-users.service
 USER_PORTS="80/tcp 2096/tcp 2053/tcp 2054/tcp 2054/udp 2055/udp 51820/udp"
 SNI_CANDIDATES="www.samsung.com www.nvidia.com www.oracle.com www.microsoft.com"
 
-say()  { printf '\033[36m==>\033[0m %s\n' "$*"; }
-ok()   { printf '\033[32m OK\033[0m %s\n' "$*"; }
-warn() { printf '\033[33m !!\033[0m %s\n' "$*" >&2; }
-die()  { printf '\033[31mERR\033[0m %s\n' "$*" >&2; exit 1; }
+# Short output: one line for each finished step, more only when something needs attention.
+TICK=OK B="" D="" G="" Y="" R="" N="" WIPE=""
+if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
+  B=$'\033[1m' D=$'\033[2m' G=$'\033[32m' Y=$'\033[33m' R=$'\033[31m' N=$'\033[0m' WIPE=$'\r\033[K'
+  [[ $TERM == linux ]] || TICK='✓' # provider consoles have no such letter
+fi
+say()  { if [[ -n $WIPE ]]; then printf '%s  %s%s...%s' "$WIPE" "$D" "$*" "$N"; else printf '  %s...\n' "$*"; fi; }
+ok()   { printf '%s  %s%s%s %s\n' "$WIPE" "$G" "$TICK" "$N" "$*"; }
+warn() { printf '%s  %s!%s  %s\n' "$WIPE" "$Y" "$N" "$*" >&2; }
+die()  { printf '%s%sERR%s %s\n' "$WIPE" "$R" "$N" "$*" >&2; exit 1; }
+row()  { printf '  %s%-10s%s %s\n' "$D" "$1" "$N" "$2"; }
+title() { printf '%s\n  %s%s%s\n\n' "$WIPE" "$B" "$*" "$N"; }
 
 need_root() { [[ $EUID -eq 0 ]] || die "Run as root (sudo -i)."; }
 
@@ -75,10 +83,12 @@ install_deps() {
   [[ -d /etc/ssl/certs ]] || missing+=(ca-certificates)
   ((${#missing[@]})) || return 0
   command -v apt-get >/dev/null || die "Install these first: ${missing[*]}"
-  say "Installing packages: ${missing[*]}"
-  apt-get update -qq || warn "apt update failed, trying anyway"
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}" ca-certificates >/dev/null ||
-    die "Could not install: ${missing[*]}"
+  say "Packages"
+  local log=/var/log/alirewa-install.log
+  apt-get update -qq >"$log" 2>&1 || true
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}" ca-certificates >>"$log" 2>&1 ||
+    die "Could not install: ${missing[*]}. Details: $log"
+  ok "Packages"
 }
 
 # install.sh needs the panel files next to it. When it was started alone, get the whole repo.
@@ -86,7 +96,7 @@ need_files() {
   local here tmp
   here="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2>/dev/null && pwd || pwd)"
   [[ ! -f "$here/panel/panel.py" ]] || return 0
-  say "Downloading Alirewa VPN"
+  say "Downloading"
   tmp=$(mktemp -d)
   local url="https://github.com/$REPO/archive/refs/heads/${ALIREWA_BRANCH:-main}.tar.gz"
   curl -fsSL --connect-timeout 15 -m 120 -o "$tmp/r.tgz" "$url" 2>/dev/null ||
@@ -97,6 +107,7 @@ need_files() {
   mkdir -p "$APP"
   mv "$tmp"/Alirewa-VPN-* "$APP/src"
   rm -rf "$tmp"
+  printf '%s' "$WIPE"
   exec bash "$APP/src/install.sh" "$@"
 }
 
@@ -114,14 +125,12 @@ install_xray() {
   done
   tmp="$(mktemp -d)"
   if [[ -z "$zip" ]]; then
-    say "Downloading Xray $XRAY_VERSION"
+    say "Xray"
     curl -fL --connect-timeout 15 --speed-limit 2000 --speed-time 40 --retry 2 -sS -o "$tmp/$asset" \
       "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/$asset" ||
       die "GitHub is not reachable. Copy $asset ($XRAY_VERSION) next to install.sh and run again."
     echo "$sha  $tmp/$asset" | sha256sum -c --status || die "Checksum mismatch, file rejected."
     zip="$tmp/$asset"
-  else
-    say "Using local file $zip"
   fi
   unzip -qo "$zip" xray geoip.dat geosite.dat -d "$tmp/x"
   install -m 755 "$tmp/x/xray" "$APP/xray.new"
@@ -129,7 +138,7 @@ install_xray() {
   install -m 644 "$tmp/x/geoip.dat" "$tmp/x/geosite.dat" "$APP/"
   [[ "$zip" -ef "$APP/$asset" ]] || cp -f "$zip" "$APP/$asset"
   rm -rf "$tmp"
-  ok "Xray $XRAY_VERSION"
+  ok "Xray ${XRAY_VERSION#v}"
 }
 
 install_self() {
@@ -156,7 +165,7 @@ net.ipv4.tcp_mtu_probing = 1
 net.ipv4.tcp_slow_start_after_idle = 0
 EOF
   sysctl -q -p /etc/sysctl.d/90-alirewa-tunnel.conf >/dev/null 2>&1 ||
-    warn "Some kernel settings were not accepted (not critical)."
+    true
 }
 
 install_unit() {
@@ -502,7 +511,7 @@ apply_config() { # build, validate, then swap; a bad config never replaces a goo
   systemctl enable -q $SERVICE
   systemctl restart $SERVICE
   sleep 1
-  systemctl is-active -q $SERVICE || die "Service did not start. See: Alirewa logs"
+  systemctl is-active -q $SERVICE || die "The tunnel did not start. See: Alirewa logs"
 }
 
 # -------------------------------------------------------------------- panel
@@ -511,7 +520,7 @@ panel() { python3 -I "$APP/panel/panel.py" "$@"; }
 
 setup_panel() { # role host sni domain
   local pw="" p
-  say "Setting up the web panel"
+  say "Panel"
   if [[ ! -f $ETC/users-cert.pem ]]; then
     self_signed alirewa.local "$ETC/users-key.pem" "$ETC/users-cert.pem" >/dev/null
     chown root:alirewa-tunnel "$ETC/users-key.pem" "$ETC/users-cert.pem"
@@ -530,23 +539,47 @@ setup_panel() { # role host sni domain
   if [[ -f $ETC/panel.json ]]; then panel apply; else pw=$(panel init "$1" "$2" "${3:-}"); fi
   systemctl restart caddy alirewa-panel
   for p in $USER_PORTS; do open_port "$p"; done
-  first_domain "$2" "${4:-}"
-  echo
-  echo "=================================================================="
-  echo "  Panel:     $(panel url)"
+  ok "Panel"
+  finish "$1" "$2" "${4:-}" "$pw"
+}
+
+tunnel_ports() { # what this server needs besides USER_PORTS
+  if [[ -f $ETC/server.json ]] && ! is_single; then echo "443/tcp 443/udp 8443/tcp"
+  elif [[ -d $ETC/servers ]]; then echo "443/tcp 2087/tcp"
+  else echo "443/tcp"; fi
+}
+
+port_rows() {
+  local p tcp="" udp=""
+  for p in $(tr ' ' '\n' <<<"$USER_PORTS $(tunnel_ports)" | sort -n); do
+    if [[ $p == */tcp ]]; then tcp+="${p%/*} "; else udp+="${p%/*} "; fi
+  done
+  row "TCP" "$tcp"
+  row "UDP" "$udp"
+}
+
+# The end of every install: domain, website, then what the person needs to keep.
+finish() { # role ip domain password
+  local pw=${4:-}
+  connect_domain "$3" "$2"
+  title "Ready"
+  row "Panel" "$(panel url)"
   other_panels
   if [[ -n $pw && -z ${token:-} ]]; then
-    echo "  Username:  admin"
-    echo "  Password:  $pw"
-  elif [[ -n $pw ]]; then
-    echo "  Login:     same username and password as the foreign panel"
-    echo "             (if it does not work after a minute: Alirewa reset)"
+    row "Username" "admin"
+    row "Password" "$pw"
+  elif [[ -n $pw ]]; then row "Login" "same as the foreign panel"
+  else row "Login" "unchanged. Forgot it? Alirewa reset"; fi
+  row "Menu" "Alirewa"
+  title "Open these ports in the provider firewall"
+  port_rows
+  if [[ $1 == foreign ]] && ! is_single; then
+    title "Next: the Iran server"
+    echo "  Run the same installer there and paste this token. Keep it secret."
+    echo
+    py token
   fi
-  echo "  Menu:      type  Alirewa"
-  echo "=================================================================="
-  echo "  The browser warns about the certificate until you connect a domain."
-  echo "  Open these in the provider firewall: $USER_PORTS"
-  if [[ $1 == iran ]] || is_single; then echo "  and for your websites: 443/tcp"; else echo "  and for the tunnel: 443/tcp 443/udp 8443/tcp"; fi
+  echo
 }
 
 # ------------------------------------------------------------------ foreign
@@ -599,9 +632,13 @@ cmd_foreign() {
   done
   [[ ! -d $ETC/servers ]] || die "This machine is already set up as the Iran side."
   if [[ -f $ETC/server.json && $force == 0 ]]; then
-    echo "Already installed: updating, users and settings stay."
+    [[ -z $iran_ip ]] || valid_ip "$iran_ip" || die "Not a valid IP: $iran_ip"
+    title "Alirewa VPN $VERSION: update. Users and settings stay."
     cmd_update
-    [[ -z $domain ]] || cmd_domain "$domain"
+    if [[ -n $iran_ip ]] && ! is_single; then py iran-ip "$iran_ip"; apply_config; fi
+    ip=$(panel host)
+    [[ -n $domain || $(panel url) != "https://$ip:"* ]] || ask_domain foreign "$ip"
+    finish foreign "$ip" "$domain"
     return
   fi
   [[ -z $name || $name =~ ^[a-zA-Z0-9]{1,16}$ ]] && [[ $name != iran ]] || die "--name: letters and digits only, not iran"
@@ -609,10 +646,11 @@ cmd_foreign() {
   local p
   for p in "$pr" "$px" "$ph" "$pv"; do valid_port "$p" || die "Bad port: $p"; done
   [[ $pr != "$px" ]] || die "--reality-port and --xhttp-port must differ"
+  if [[ $single == 1 ]]; then title "Alirewa VPN $VERSION: one server"; else title "Alirewa VPN $VERSION: foreign server"; fi
   check_web_ports
   install_deps
   if [[ -z $iran_ip && $single == 0 && -t 0 ]]; then
-    read -rp "IP of your Iran server (press Enter if you have none): " iran_ip
+    iran_ip=$(ask "  Iran server IP (Enter = none): ")
   fi
   [[ -z $iran_ip ]] || valid_ip "$iran_ip" || die "Not a valid IP: $iran_ip"
   if [[ $single == 0 ]]; then
@@ -624,15 +662,15 @@ cmd_foreign() {
   fi
   valid_ip "$ip" || die "Could not detect the public IP. Pass --public-ip"
   # a name of its own, so several foreign servers can join one Iran server without any options
+  if [[ $single == 1 ]]; then ask_domain single "$ip"; else ask_domain foreign "$ip"; fi
   [[ -n $name ]] || name="s$(printf '%s' "$ip" | sha256sum | cut -c1-4)"
 
   install_xray
   install_self
+  say "Tunnel"
   if [[ -z $sni ]]; then
     sni=$(pick_sni) || die "No camouflage domain answered. Pass --sni DOMAIN"
   fi
-  ok "Camouflage domain: $sni"
-
   mkdir -p "$ETC"
   chmod 750 "$ETC"
   install_unit
@@ -663,14 +701,8 @@ EOF
     return
   fi
   open_port "$pr/tcp"; open_port "$px/tcp"; open_port "$ph/udp"
-  ok "Tunnel side is ready."
+  ok "Tunnel"
   setup_panel foreign "$ip" "" "$domain"
-  echo
-  echo "  NEXT: on the Iran server run the same installer, choose Iran, and paste this token."
-  echo "  The token is a secret. Anyone who has it can use your server."
-  echo
-  py token
-  echo
 }
 
 # --------------------------------------------------------------------- iran
@@ -683,7 +715,7 @@ add_token() {
   rm -f "$tmp"
   read -r name port ip <<<"$info"
   if [[ $port == 0 ]]; then
-    ok "Foreign server '$name' ($ip) added."
+    ok "Foreign server $ip"
     return
   fi
   if port_busy "$port" tcp; then
@@ -691,7 +723,7 @@ add_token() {
     die "TCP port $port is in use here. Reinstall the foreign side with --reverse-port."
   fi
   open_port "$port/tcp" "$ip"
-  ok "Foreign server '$name' ($ip) added. Open TCP $port in the provider firewall for $ip."
+  ok "Foreign server $ip"
 }
 
 cmd_iran() {
@@ -709,19 +741,30 @@ cmd_iran() {
   done
   [[ ! -f $ETC/server.json ]] || die "This machine is already set up as the foreign side."
   if [[ -f $ETC/panel.json ]]; then
-    echo "Already installed: updating, users and settings stay."
+    title "Alirewa VPN $VERSION: update. Users and settings stay."
     if [[ -n $token ]]; then add_token "$token"; fi
     cmd_update
     [[ -z $token ]] || use_tunnel
-    [[ -z $domain ]] || cmd_domain "$domain"
+    ip=$(panel host)
+    [[ -n $domain || $(panel url) != "https://$ip:"* ]] || ask_domain iran "$ip"
+    finish iran "$ip" "$domain"
     return
   fi
-  if [[ -z $token && -t 0 ]]; then
-    read -rp "Token from the foreign server (press Enter if you have none): " token
-  fi
   [[ -z $ip ]] || valid_ip "$ip" || die "Not a valid IP: $ip"
+  title "Alirewa VPN $VERSION: Iran server"
   check_web_ports
   install_deps
+  while [[ -z $token && -t 0 ]]; do
+    token=$(ask "  Token from the foreign server (Enter = none): ")
+    [[ -n $token ]] || break
+    [[ $token == AT1.* ]] || { warn "A token starts with AT1. Copy all of it."; token=""; }
+  done
+  # the token knows the address of this server, when it was given on the foreign one
+  [[ -n $ip ]] || ip=$(token_ip "$token")
+  [[ -n $ip ]] || ip=$(curl -4fsS -m 10 https://api.ipify.org 2>/dev/null || true)
+  [[ -n $ip ]] || ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src") print $(i+1)}')
+  valid_ip "$ip" || die "Could not find this server's IP. Pass --public-ip"
+  ask_domain iran "$ip"
   install_xray
   install_self
   mkdir -p "$ETC/servers"
@@ -730,35 +773,72 @@ cmd_iran() {
   [[ -z $token ]] || add_token "$token"
   tune_kernel
   apply_config
-  [[ -n $ip ]] || ip=$(py host)
-  [[ -n $ip ]] || ip=$(curl -4fsS -m 10 https://api.ipify.org 2>/dev/null || true)
-  [[ -n $ip ]] || ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src") print $(i+1)}')
-  valid_ip "$ip" || die "Could not find this server's IP. Pass --public-ip"
   if [[ -n $token ]]; then
-    say "Waiting for the tunnel"
+    say "Tunnel"
     sleep 8
-    cmd_test || true
+    cmd_test quiet || true
   else
-    warn "No token: this server works alone. Filtered sites stay closed until you add a foreign server."
+    warn "No token, so no tunnel. Filtered sites stay closed."
   fi
   setup_panel iran "$ip" "$sni" "$domain"
 }
 
-# Optional during install: connect the domain and get its certificate right away.
-first_domain() { # ip domain
-  local d=$2
-  if [[ -z $d && -t 0 ]]; then
-    echo
-    echo "  A domain gives the panel a trusted certificate, and turns on subscription links."
-    echo "  Before you type it: its A record must be $1, with the CDN cloud off,"
-    echo "  and TCP 80 must be open in the provider firewall."
-    d=$(ask "  Domain of this server, like ir.example.com (Enter skips): ")
-  fi
-  while [[ -n $d ]]; do
-    if cmd_domain "$d"; then return 0; fi
-    [[ -t 0 ]] || break
-    d=$(ask "  Fix the record, then type the domain again (Enter skips): ")
+token_ip() {
+  printf '%s' "$1" | python3 -I -c 'import base64, json, sys
+t = sys.stdin.read().strip()[4:]
+try: print(json.loads(base64.urlsafe_b64decode(t + "=" * (-len(t) % 4))).get("iran_ip") or "")
+except ValueError: pass'
+}
+
+main_domain() { # de.example.com -> example.com ; x.example.co.uk -> example.co.uk
+  grep -oE '[^.]+\.((co|com|net|org|ac|gov)\.[a-z]{2}|[^.]+)$' <<<"$1"
+}
+
+# Asked before the install starts. Fills the caller's $domain, and $website for the main domain.
+website=""
+ask_domain() { # foreign|iran|single ip
+  local example a root
+  [[ -z $domain && -t 0 ]] || return 0
+  case "$1" in foreign) example=de ;; iran) example=ir ;; *) example=panel ;; esac
+  title "Domain"
+  echo "  Use a subdomain for the panel, like $example.example.com"
+  if [[ $1 == foreign ]]; then echo "  Keep the main domain for the website on your Iran server."
+  else echo "  The main domain can show a ready-made website."; fi
+  echo "  First set its A record to $2, with the CDN cloud off."
+  echo
+  while true; do
+    a=$(ask "  Subdomain (Enter = later): ")
+    a=$(tr 'A-Z' 'a-z' <<<"$a" | sed -E 's,^ *(https?://)?,,; s,[/: ].*$,,')
+    [[ -n $a ]] || { echo; return 0; }
+    [[ $a =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]+$ ]] || { warn "Not a valid domain."; continue; }
+    root=$(main_domain "$a")
+    [[ $a == "$root" ]] || break
+    warn "$a is a main domain. Better: $example.$a"
+    [[ $(ask "  Use $a anyway? [y/N] ") != [yY]* ]] || break
   done
+  domain=$a
+  if [[ $1 != foreign && $a != "$root" ]]; then
+    echo
+    echo "  Website on $root: set its A record to $2 too."
+    [[ $(ask "  Add it? [Y/n] ") == [nN]* ]] || website=$root
+  fi
+  echo
+}
+
+connect_domain() { # domain ip
+  [[ -n $1 ]] || return 0
+  until cmd_domain "$1" quiet; do
+    [[ -t 0 && $(ask "  Enter = try again, s = later: ") != [sS]* ]] ||
+      { warn "Later: Alirewa domain $1"; break; }
+  done
+  [[ -n $website ]] || return 0
+  say "Website"
+  until try_panel act sites/add kind=showcase "domain=$website"; do
+    [[ -t 0 && $(ask "  Enter = try again, s = later: ") != [sS]* ]] ||
+      { warn "Later: panel > Settings > My sites"; return 0; }
+    say "Website"
+  done
+  ok "Website https://$website"
 }
 
 # The links of the other servers, known a few seconds after the two panels meet.
@@ -767,7 +847,10 @@ other_panels() {
   [[ -n ${token:-} ]] || return 0
   for _ in $(seq 15); do
     found=$(panel urls | grep '^Foreign' || true)
-    if [[ -n $found ]]; then echo "  ${found//$'\n'/$'\n'  }"; return 0; fi
+    if [[ -n $found ]]; then
+      while read -r _ found; do row "Foreign" "$found"; done <<<"$found"
+      return 0
+    fi
     sleep 2
   done
 }
@@ -783,44 +866,49 @@ panel_edit() {
   return $rc
 }
 
+try_panel() { # the same, with the reason of a failure as a warning
+  local out
+  out=$(panel_edit "$@" 2>&1) || { warn "$out"; return 1; }
+}
+
 use_tunnel() { panel_edit act tunnel/exit exit=tunnel && ok "The Iran server now uses the tunnel"; }
 
-cmd_domain() {
-  local d=${1:-}
-  [[ -n $d ]] || d=$(ask "Domain (example: vpn.example.com): ")
-  echo "Its A record must point to this server, directly or through Cloudflare."
-  panel_edit act domain "domain=$d" || return 1
-  echo "Waiting for the SSL certificate (port 80 must be open)"
-  local _
+cmd_domain() { # domain [quiet]
+  local d=${1:-} _
+  if [[ -z $d ]]; then
+    echo "  Use a subdomain. Its A record must be $(panel host)."
+    d=$(ask "  Subdomain: ")
+    [[ -n $d ]] || return 0
+  fi
+  say "Domain"
+  try_panel act domain "domain=$d" || return 1
+  say "SSL certificate, up to 2 minutes"
   for _ in $(seq 24); do
     if curl -fsS -o /dev/null -m 5 --resolve "$d:2096:127.0.0.1" "https://$d:2096/assets/app.css" 2>/dev/null; then
-      ok "Certificate is active. Panel: $(panel url)"
+      ok "Domain and SSL"
+      [[ -n ${2:-} ]] || row "Panel" "$(panel url)"
       return 0
     fi
     sleep 5
   done
-  warn "No certificate yet. It keeps trying by itself. See: Alirewa logs"
+  warn "$d is connected. SSL is not ready yet, it keeps trying. Port 80 must be open."
 }
 
 cmd_reset() {
   local u="" p=""
   if [[ -t 0 && $# -eq 0 ]]; then
-    u=$(ask "New username (Enter keeps the current one): ")
-    p=$(ask "New password, 10 characters or more (Enter makes one): ")
+    u=$(ask "  New username (Enter = keep): ")
+    p=$(ask "  New password, 10+ characters (Enter = make one): ")
   else u=${1:-}; p=${2:-}; fi
   panel_edit login "$u" "$p" && echo "Panel:     $(panel url)"
 }
 
 cmd_ports() {
-  echo "Open these for everyone:   $USER_PORTS"
-  if is_single; then echo "For websites:              443/tcp"
-  elif [[ -f $ETC/server.json ]]; then echo "For the tunnel:            443/tcp 443/udp 8443/tcp"
-  else
-    echo "For websites:              443/tcp"
-    echo "For the tunnel:            2087/tcp"
-  fi
-  echo "ArvanCloud: panel > Cloud server > Firewall (security group) > add inbound rules."
-  echo "Hetzner:    nothing to do unless you created a firewall for this server."
+  title "Open these ports in the provider firewall"
+  port_rows
+  echo
+  echo "  ArvanCloud: Cloud server > Firewall > inbound rules"
+  echo "  Hetzner: only if you made a firewall for this server"
 }
 
 cmd_cdn() {
@@ -937,21 +1025,19 @@ manage() {
 cmd_menu() {
   local a
   if [[ -f $ETC/panel.json && ! ${BASH_SOURCE[0]} -ef $BIN ]]; then
-    echo "Already installed: updating, users and settings stay."
-    cmd_update
+    if [[ -f $ETC/server.json ]]; then cmd_foreign; else cmd_iran; fi
     return
   fi
   [[ -t 0 ]] || { usage; exit 1; }
   if [[ -f $ETC/panel.json ]]; then manage; return; fi
+  title "Alirewa VPN $VERSION"
+  echo "  Where is this server?"
   echo
-  echo "  Alirewa VPN $VERSION"
+  echo "  1) Outside Iran, and I have an Iran server too (start here)"
+  echo "  2) In Iran"
+  echo "  3) Outside Iran, my only server"
   echo
-  echo "  Which server is this?"
-  echo "    1) Foreign server, with an Iran server beside it   (install this one first)"
-  echo "    2) Iran server"
-  echo "    3) My only server, outside Iran"
-  echo
-  read -rp "  1, 2 or 3: " a
+  a=$(ask "  Number: ")
   case "$a" in
     1) cmd_foreign ;;
     2) cmd_iran ;;
@@ -968,7 +1054,7 @@ cmd_update() {
   apply_config
   panel apply
   systemctl restart alirewa-panel
-  ok "Updated to $VERSION. Panel: $(panel url)"
+  ok "Alirewa VPN $VERSION"
 }
 
 iran_only() { [[ -d $ETC/servers ]] || die "This command is for the Iran server."; }
@@ -977,7 +1063,7 @@ exit_ip() { curl -fsS -m "${2:-10}" -x "socks5h://127.0.0.1:$1" https://api.ipif
 
 cmd_test() {
   iran_only
-  local tag port ip t good=0 dir
+  local tag port ip t good=0 all=0 dir
   dir=$(mktemp -d)
   while read -r tag port ip; do
     (
@@ -990,11 +1076,13 @@ cmd_test() {
     ) &
   done < <(py paths)
   wait
-  cat "$dir"/*
+  printf '%s' "$WIPE"
+  [[ ${1:-} == quiet ]] || cat "$dir"/*
   good=$(grep -l 'OK' "$dir"/* | wc -l)
+  all=$(find "$dir" -type f | wc -l)
   rm -rf "$dir"
-  ((good > 0)) || { warn "No path works. Check firewalls and the foreign server."; return 1; }
-  ok "$good path(s) working"
+  ((good > 0)) || { warn "The tunnel has no working path. Check the ports of both servers."; return 1; }
+  ok "Tunnel, $good of $all paths work"
 }
 
 cmd_status() {

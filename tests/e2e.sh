@@ -73,13 +73,19 @@ check "iran has no direct internet" not in_m iran curl -fsS -m 5 https://github.
 check "foreign install" in_m foreign bash /root/repo/install.sh foreign --name main --iran-ip $I --public-ip $F
 TOKEN=$(in_m foreign $AT token)
 check "running the installer again only updates" in_m foreign bash /root/repo/install.sh foreign --name main --iran-ip $I --public-ip $F
+# the questions, with a real terminal: a main domain is questioned, a wrong record can wait
+in_m foreign bash -c '(for a in example.com n no.example.com s; do sleep 4; echo "$a"; done; sleep 2) |
+  TERM=xterm timeout 90 script -qec "bash /root/repo/install.sh foreign" /dev/null' >/tmp/asked 2>&1 || true
+check "the installer asks for a subdomain" grep -q "example.com is a main domain" /tmp/asked
+check "a domain can wait" grep -q "Later: Alirewa domain no.example.com" /tmp/asked
+check "the token is shown again" grep -qF "$TOKEN" /tmp/asked
 check "the token survives a second install" test "$TOKEN" = "$(in_m foreign $AT token)"
 cp "$REPO/install.sh" /srv/iran/root/
 check "iran install without files fails cleanly" not in_m iran bash /root/install.sh iran --token "$TOKEN"
 tar xzf /srv/foreign/opt/alirewa-tunnel/bundle.tar.gz -C /srv/iran/root
 check "iran rejects a broken token" not in_m iran bash /root/alirewa/install.sh iran --token "${TOKEN:0:60}"
 check "iran install from the offline bundle" in_m iran bash /root/alirewa/install.sh iran --token "$TOKEN"
-grep -q 'Panel: .*https://10.9.2.2:2096/' /tmp/out && echo "PASS  installer prints the panel link" || { echo "FAIL  panel link"; fails=$((fails+1)); }
+grep -q 'Panel  *https://10.9.2.2:2096/' /tmp/out && echo "PASS  installer prints the panel link" || { echo "FAIL  panel link"; fails=$((fails+1)); }
 sleep 15
 in_m iran $AT test tunnel || true
 for m in reality xhttp hysteria reverse; do check "path $m works" path_state $m OK; done
