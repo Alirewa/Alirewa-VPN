@@ -96,6 +96,7 @@ input::placeholder { color: var(--ink-3); }
 .switch[aria-checked="true"]::after { transform: translateX(calc(20px * var(--flip))); }
 .switch:disabled { opacity: 0.45; cursor: default; }
 .seg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; background: var(--field); border: 1px solid var(--line); border-radius: 12px; }
+.seg--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .seg--four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .seg button { min-height: 40px; padding-inline: 8px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); cursor: pointer; transition: background-color var(--fast) var(--ease); }
 .seg button:hover { color: var(--ink); background: var(--raised); }
@@ -154,6 +155,9 @@ tbody tr:last-child > * { padding-block-end: 0; }
 .config { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 8px 12px; padding-inline: 12px 8px; border: 1px solid var(--line); border-radius: var(--r-ctl); }
 .qr { flex: none; width: 240px; max-width: 100%; margin-inline: auto; padding: 8px; background: #fff; border-radius: 8px; display: block; }
 .code { direction: ltr; text-align: start; display: block; max-height: 112px; overflow: auto; padding: 12px; background: var(--field); border: 1px solid var(--line); border-radius: var(--r-ctl); overflow-wrap: anywhere; }
+.code--log { margin: 0; max-height: 360px; font: 13px/1.6 var(--mono); white-space: pre; overflow-wrap: normal; }
+input[type="file"] { padding: 6px 8px; }
+input[type="file"]::file-selector-button { font: inherit; color: inherit; margin-inline-end: 8px; padding: 2px 12px; border: 0; border-radius: 6px; background: var(--raised); }
 .skeleton { height: 280px; border-radius: var(--r-card); background: var(--card); }
 
 /* login and family page */

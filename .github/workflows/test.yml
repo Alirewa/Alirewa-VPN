@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq debootstrap systemd-container
-      - run: sudo bash tests/e2e.sh ${{ matrix.part }}
+      - run: sudo ALIREWA_BRANCH="$GITHUB_REF_NAME" bash tests/e2e.sh ${{ matrix.part }}
   sites:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

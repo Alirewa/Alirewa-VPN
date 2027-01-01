@@ -7,7 +7,7 @@
 #   bash install.sh iran       then, on the server in Iran
 set -euo pipefail
 
-VERSION="0.2.0"
+VERSION="0.3.0"
 XRAY_VERSION="v26.12.22"
 SHA_AMD64="70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e"
 SHA_ARM64="8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6"
@@ -905,14 +905,13 @@ manage() {
 
 cmd_menu() {
   local a
-  [[ -t 0 ]] || { usage; exit 1; }
-  if [[ -f $ETC/panel.json ]]; then
-    if [[ ${BASH_SOURCE[0]} -ef $BIN ]]; then manage; else
-      echo "Already installed: updating, people and settings stay."
-      cmd_update
-    fi
+  if [[ -f $ETC/panel.json && ! ${BASH_SOURCE[0]} -ef $BIN ]]; then
+    echo "Already installed: updating, users and settings stay."
+    cmd_update
     return
   fi
+  [[ -t 0 ]] || { usage; exit 1; }
+  if [[ -f $ETC/panel.json ]]; then manage; return; fi
   echo
   echo "  Alirewa VPN $VERSION"
   echo
@@ -1017,6 +1016,31 @@ EOF
   ok "Docker proxy: $1"
 }
 
+# Used by the panel: one site in its own small container, reachable from this server only.
+cmd_site_run() { # port image inner-port
+  local name="alirewa-site-$1"
+  if ! command -v docker >/dev/null; then
+    apt-get update -qq || true
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io >/dev/null || die "Could not install Docker"
+  fi
+  if [[ -n $(find $ETC/servers -name '*.json' 2>/dev/null) && ! -f /etc/systemd/system/docker.service.d/alirewa-tunnel.conf ]]; then
+    cmd_docker_proxy on # Docker Hub refuses Iranian addresses
+  fi
+  docker pull -q "$2" || die "Could not download the image $2"
+  cmd_site_stop "$1"
+  docker network create "$name" >/dev/null
+  docker run -d --name "$name" --network "$name" --restart unless-stopped --memory 256m --cpus 0.5 \
+    --security-opt no-new-privileges:true --log-opt max-size=5m --log-opt max-file=2 \
+    -p "127.0.0.1:$1:$3" "$2" >/dev/null || die "The container did not start"
+  ok "Site is running on port $1"
+}
+
+cmd_site_stop() { # port
+  command -v docker >/dev/null || return 0
+  docker rm -f "alirewa-site-$1" >/dev/null 2>&1 || true
+  docker network rm "alirewa-site-$1" >/dev/null 2>&1 || true
+}
+
 cmd_uninstall() {
   local a=""
   if [[ ${1:-} != --yes ]]; then
@@ -1080,6 +1104,8 @@ main() {
       [[ -f $ETC/server.json ]] || die "This command is for the foreign server."
       [[ ${1:-} == none ]] || valid_ip "${1:-}" || die "Use: Alirewa iran-ip IP|none"
       py iran-ip "$1"; apply_config ;;
+    site-run) cmd_site_run "$@" ;;
+    site-stop) cmd_site_stop "$@" ;;
     docker-proxy) cmd_docker_proxy "$@" ;;
     logs) journalctl -u $SERVICE -u alirewa-users -u alirewa-panel -u caddy -n 80 --no-pager ;;
     start | stop | restart) cmd_all "$c" ;;

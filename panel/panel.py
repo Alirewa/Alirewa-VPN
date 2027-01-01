@@ -8,6 +8,7 @@ import base64
 import hashlib
 import hmac
 import html
+import io
 import http.client
 import ipaddress
 import json
@@ -19,8 +20,11 @@ import socket
 import ssl
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import time
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -30,6 +34,8 @@ WEB = os.path.dirname(os.path.abspath(__file__))
 STATE = ETC + "/panel.json"
 CLI = "/usr/local/bin/Alirewa"
 CADDYFILE = "/etc/caddy/Caddyfile"
+SITES = os.environ.get("ALIREWA_SITES", "/var/lib/alirewa-sites")  # files of the sites uploaded in the panel
+RESTORE = "/var/lib/alirewa-restore.tar.gz"
 SOCKS, PANEL, WS, API = 2080, 2095, 2094, 2093  # loopback only
 SS_METHOD = "2022-blake3-aes-128-gcm"
 WG_NET = "10.66.0."
@@ -111,7 +117,7 @@ def xray_keys(kind):  # kind: x25519 | wg ; returns private, public
     code, out, err = run([APP + "/xray", kind])
     vals = [line.split(":", 1)[1].strip() for line in out.splitlines() if ":" in line]
     if code or len(vals) < 2:
-        raise Fail("ساخت کلید انجام نشد.", "Could not create keys.")
+        raise Fail("کلیدها ساخته نشدن.", "Could not create keys.")
     return vals[0], vals[1]
 
 
@@ -169,7 +175,7 @@ def free_wg():
     used = {p["wg_n"] for p in state["people"] + state["testers"]}
     free = next((n for n in range(2, 250) if n not in used), None)
     if free is None:
-        raise Fail("ظرفیت پر است.", "No free places left.")
+        raise Fail("جا برای کاربر جدید نیست.", "No free places left.")
     return free
 
 
@@ -180,16 +186,16 @@ def limits(b):
     except (TypeError, ValueError):
         gb = days = -1
     if not (0 <= gb <= 100000 and 0 <= days <= 3650):
-        raise Fail("حجم و روز را با عدد بنویس. خالی یعنی نامحدود.", "Volume and days must be numbers. Empty means unlimited.")
+        raise Fail("حجم و روز رو با عدد بنویس. اگه خالی بذاری نامحدود می‌شه.", "Volume and days must be numbers. Empty means unlimited.")
     return {"quota": round(gb * 10 ** 9), "expires": int(time.time()) + days * 86400 if days else 0}
 
 
 def add_person(name, apply=True, **more):
     name = " ".join(str(name).split())[:40]
     if not name:
-        raise Fail("یک نام بنویس.", "Enter a name.")
+        raise Fail("یه اسم بنویس.", "Enter a name.")
     if any(p["name"] == name for p in state["people"]):
-        raise Fail("این نام قبلاً هست.", "This name already exists.")
+        raise Fail("این اسم قبلاً ثبت شده.", "This name already exists.")
     state["people"].append({**new_person(name, free_wg()), **more})
     if apply:
         commit()
@@ -225,7 +231,7 @@ def person(pid):
     for p in state["people"]:
         if p["id"] == pid:
             return p
-    raise Fail("این شخص پیدا نشد.", "Person not found.")
+    raise Fail("این کاربر پیدا نشد.", "Person not found.")
 
 
 def enabled(proto):
@@ -380,7 +386,9 @@ def caddy_config():
     if state["domain"]:
         out += ["", f"https://{state['domain']}:{port} {{", *acme, *body, "}"]
     for s in state["sites"]:
-        out += ["", f"{s['domain']} {{", "\tencode gzip", f"\treverse_proxy 127.0.0.1:{s['port']}", "}"]
+        serve = ([f"\troot * {SITES}/{s['domain']}", "\tfile_server"] if s["kind"] == "files"
+                 else [f"\treverse_proxy 127.0.0.1:{s['port']}"])
+        out += ["", f"{s['domain']} {{", "\tencode gzip", *serve, "}"]
     return "\n".join(out) + "\n"
 
 
@@ -392,10 +400,10 @@ def apply_users():
     if code:
         os.unlink(new)
         sys.stderr.write((out + err)[-1500:] + "\n")
-        raise Fail("این تغییر پذیرفته نشد و تنظیم قبلی فعال ماند.", "The change was refused. The previous settings stay active.")
+        raise Fail("این تغییر اعمال نشد و تنظیم قبلی سر جاشه.", "The change was refused. The previous settings stay active.")
     os.replace(new, ETC + "/users.json")
     if run(["systemctl", "restart", "alirewa-users"])[0]:
-        raise Fail("سرویس اتصال‌ها بالا نیامد.", "The connection service did not start.")
+        raise Fail("سرویس اتصال کاربرها روشن نشد.", "The connection service did not start.")
     state["active"] = [p["id"] for p in everyone()]
 
 
@@ -406,10 +414,10 @@ def apply_caddy():
     if code:
         os.unlink(new)
         sys.stderr.write(err[-1500:] + "\n")
-        raise Fail("تنظیم دامنه پذیرفته نشد.", "The domain settings were refused.")
+        raise Fail("تنظیم دامنه اعمال نشد.", "The domain settings were refused.")
     os.replace(new, CADDYFILE)
     if run(["systemctl", "reload-or-restart", "caddy"])[0]:
-        raise Fail("وب‌سرور بالا نیامد.", "The web server did not start.")
+        raise Fail("وب‌سرور روشن نشد.", "The web server did not start.")
 
 
 def commit(users=True, caddy=False):
@@ -700,10 +708,10 @@ def learn_iran(host):
 def remote(server, name, body):
     """Run an action on the other server and wait for its result."""
     if name not in REMOTE:
-        raise Fail("این گزینه اینجا کاربرد ندارد.", "Not available on this server.")
+        raise Fail("این گزینه اینجا کاربرد نداره.", "Not available on this server.")
     seen = peers.get(server)
     if not seen or time.time() - seen["at"] > 75:
-        raise Fail("آن سرور الان از اینجا در دسترس نیست. از پنل خودش امتحان کن.",
+        raise Fail("الان از اینجا به اون سرور دسترسی نیست. از پنل خودش انجامش بده.",
                    "That server cannot be reached from here right now. Use its own panel.")
     if state["role"] == "iran":
         target = next(s for s in tunnel_servers() if s["name"] == server)
@@ -718,7 +726,7 @@ def remote(server, name, body):
             bell.wait_for(lambda: job in answers, 90)
         if job in answers:
             return answers.pop(job)
-    raise Fail("سرور دیگر به موقع جواب نداد. چند ثانیه بعد وضعیت را نگاه کن.",
+    raise Fail("اون یکی سرور دیر جواب داد. چند ثانیه دیگه دوباره نگاه کن.",
                "The other server did not answer in time. Check again in a few seconds.")
 
 
@@ -887,13 +895,52 @@ def public_url():
     return f"https://{host}:{state['port']}"
 
 
+def version():
+    """The installer and this panel always come from the same release."""
+    if "version" not in live:
+        try:
+            with open(CLI, encoding="utf-8") as f:
+                live["version"] = re.search(r'^VERSION="([\w.]+)"', f.read(4000), re.M).group(1)
+        except (OSError, AttributeError):
+            live["version"] = ""
+    return live["version"]
+
+
+def job_state(unit):
+    """running | failed | "" for a background job started by start_job()."""
+    word = run(["systemctl", "is-active", unit])[1].strip()
+    return "running" if word in ("active", "activating") else "failed" if word == "failed" else ""
+
+
+def start_job(unit, *cmd):
+    """Runs outside this service, because updates and restores restart the panel itself."""
+    if job_state(unit) == "running":
+        raise Fail("یه کار دیگه هنوز داره انجام می‌شه. یکی دو دقیقه صبر کن.", "Another job is still running. Wait a minute or two.")
+    run(["systemctl", "reset-failed", unit])
+    code, _, err = run(["systemd-run", "-q", "--unit", unit, *cmd])
+    if code:
+        sys.stderr.write(err[-500:] + "\n")
+        raise Fail("این کار شروع نشد. گزارش سرور رو ببین.", "The job did not start. See the server log.")
+
+
+def site_state(s):
+    if s["kind"] == "files":
+        return "ready"
+    try:
+        with socket.create_connection(("127.0.0.1", s["port"]), timeout=1):
+            return "ready"
+    except OSError:
+        return (job_state(f"alirewa-site-{s['port']}") if s["kind"] == "docker" else "") or "silent"
+
+
 def view():
     """Everything about this one server. The other panel shows the same thing."""
     now = int(time.time())
     return {
         "id": my_id(), "role": state["role"], "host": state["host"], "panel": f"{public_url()}/{state['base']}/",
         "pages": f"{public_url()}/u/", "domain": state["domain"], "cdn": state["cdn"], "clean": state["clean"],
-        "cert": live["cert"], "sni": state["keys"]["sni"], "sites": state["sites"], "machine": machine(),
+        "cert": live["cert"], "sni": state["keys"]["sni"], "sites": [{**s, "state": site_state(s)} for s in state["sites"]],
+        "version": version(), "job": job_state("alirewa-job"), "machine": machine(),
         "tunnel": {"mode": tunnel_mode(), "paths": live["paths"], "exit_ip": live["exit_ip"],
                    "checked": live["checked"], "linked": live["linked"], "exit": state["exit"],
                    "servers": [{"name": s["name"], "ip": s["ip"]} for s in tunnel_servers()]},
@@ -936,7 +983,7 @@ def clean_domain(value):
     except UnicodeError:
         raise Fail("این دامنه درست نیست.", "Not a valid domain.")
     if not DOMAIN_RE.match(d):
-        raise Fail("این دامنه درست نیست. نمونه: vpn.example.com", "Not a valid domain. Example: vpn.example.com")
+        raise Fail("این دامنه درست نیست. مثلاً: vpn.example.com", "Not a valid domain. Example: vpn.example.com")
     return d
 
 
@@ -952,10 +999,10 @@ def require_dns(domain, cdn=CLOUDFLARE):
     if v4 and all(any(x in n for n in cdn) for x in v4):
         return True
     if v4 and all(any(x in n for n in ARVAN) for x in v4):
-        raise Fail("این دامنه پشت ابر آروان است. در بخش DNS آروان، ابر این رکورد را خاموش کن و چند دقیقه بعد دوباره بزن.",
+        raise Fail("ابر آروان روی این دامنه روشنه. توی بخش DNS آروان خاموشش کن و چند دقیقه بعد دوباره بزن.",
                    "This domain is behind the ArvanCloud CDN. Turn the cloud off for this record and try again in a few minutes.")
     now = ", ".join(sorted(found))
-    raise Fail(f"{domain} الان به {now or 'هیچ آدرسی'} وصل است. یک رکورد A با مقدار {state['host']} بساز و "
+    raise Fail(f"{domain} هنوز به این سرور وصل نیست (الان: {now or 'هیچ‌جا'}). یه رکورد A با آی‌پی {state['host']} براش بساز و "
                "چند دقیقه بعد دوباره بزن.", f"{domain} points to {now or 'nothing'}. Create an A record "
                f"with {state['host']} and try again in a few minutes.")
 
@@ -965,7 +1012,7 @@ def cli(*args, stdin=None):
     if code:
         text = re.sub(r"\x1b\[[0-9;]*m", "", err).strip().splitlines()
         text = text[-1].replace("ERR ", "") if text else ""
-        raise Fail("سرور این را نپذیرفت. " + text, text or "The server refused this.")
+        raise Fail("سرور قبول نکرد. " + text, text or "The server refused this.")
     return out
 
 
@@ -1004,12 +1051,12 @@ def act_people_delete(b):
 def act_protocol(b):
     key = b.get("key")
     if key not in PROTOCOLS:
-        raise Fail("این پروتکل وجود ندارد.", "Unknown protocol.")
+        raise Fail("همچین پروتکلی نداریم.", "Unknown protocol.")
     on = not state["protocols"][key]
     if on and key == "reality" and not state["keys"]["sni"]:
         state["keys"]["sni"] = find_sni()
         if not state["keys"]["sni"]:
-            raise Fail("هیچ سایت مناسبی برای استتار از این سرور باز نشد. بعداً دوباره امتحان کن.", "No suitable disguise site opened from this server. Try again later.")
+            raise Fail("هیچ سایت مناسبی برای Reality از این سرور باز نشد. بعداً دوباره امتحان کن.", "No suitable disguise site opened from this server. Try again later.")
     state["protocols"][key] = on
     commit()
 
@@ -1020,7 +1067,7 @@ def act_domain(b):
     else:
         d = clean_domain(b["domain"])
         if any(s["domain"] == d for s in state["sites"]):
-            raise Fail("این دامنه برای یک سایت استفاده شده. یک زیردامنهٔ دیگر بده.", "A site already uses this domain. Use another subdomain.")
+            raise Fail("این دامنه مال یکی از سایت‌هاته. یه زیردامنهٔ دیگه بده.", "A site already uses this domain. Use another subdomain.")
         state["cdn"] = bool(require_dns(d))
         state["domain"] = d
     live["cert"] = None
@@ -1034,9 +1081,9 @@ def act_clean(b):
         if ip and ipaddress.ip_address(ip).version == 4 and not any(ipaddress.ip_address(ip) in n for n in CLOUDFLARE):
             raise ValueError
     except ValueError:
-        raise Fail("این یک آی‌پی کلادفلر نیست.", "Not a Cloudflare IP.")
+        raise Fail("این آی‌پی مال کلودفلر نیست.", "Not a Cloudflare IP.")
     if not state["cdn"]:
-        raise Fail("اول دامنه را پشت کلادفلر بگذار.", "Put the domain behind Cloudflare first.")
+        raise Fail("اول دامنه رو ببر پشت کلودفلر.", "Put the domain behind Cloudflare first.")
     state["clean"] = ip
     save()
 
@@ -1045,32 +1092,152 @@ def act_sni(b):
     """Change the site that Reality imitates, after checking that it works from here."""
     name = clean_domain(b.get("sni", ""))
     if not find_sni([name]):
-        raise Fail("این سایت از این سرور باز نشد یا TLS 1.3 و HTTP/2 ندارد. یکی دیگر امتحان کن.",
+        raise Fail("این سایت به درد این کار نمی‌خوره یا از این سرور باز نمی‌شه. یکی دیگه رو امتحان کن.",
                    "This site did not open from this server, or lacks TLS 1.3 and HTTP/2. Try another.")
     state["keys"]["sni"] = name
     commit()
 
 
-def act_site_add(b):
+def new_site(domain):
+    """Checks a domain for a new site on this server."""
     if state["role"] != "iran":
-        raise Fail("روی سرور خارج پورت 443 مال تانل است. سایت‌ها را روی سرور ایران بگذار.", "Port 443 on the foreign server belongs to the tunnel. Put sites on the Iran server.")
-    d = clean_domain(b.get("domain", ""))
+        raise Fail("روی سرور خارج، پورت ۴۴۳ دست تانله. سایت رو روی سرور ایران بذار.",
+                   "Port 443 on the foreign server belongs to the tunnel. Put sites on the Iran server.")
+    d = clean_domain(domain)
     if d == state["domain"] or any(s["domain"] == d for s in state["sites"]):
         raise Fail("این دامنه قبلاً اضافه شده.", "This domain is already added.")
+    require_dns(d, CLOUDFLARE + ARVAN)
+    return d
+
+
+def port_number(value, low, fa, en):
     try:
-        port = int(b.get("port"))
+        port = int(value)
     except (TypeError, ValueError):
         port = 0
-    if not 1024 <= port <= 65535 or port in (SOCKS, PANEL, WS, API, 2019):
-        raise Fail("پورت باید عددی بین 1024 و 65535 باشد. نمونه: 3001", "The port must be between 1024 and 65535. Example: 3001")
-    require_dns(d, CLOUDFLARE + ARVAN)
-    state["sites"].append({"domain": d, "port": port})
+    if not low <= port <= 65535:
+        raise Fail(fa, en)
+    return port
+
+
+def act_site_add(b):
+    """kind=docker: run an image in its own container. Otherwise: a program already listening on a port."""
+    taken = {SOCKS, PANEL, WS, API, 2019} | {s["port"] for s in state["sites"] if s["kind"] != "files"}
+    if b.get("kind") == "docker":
+        image = str(b.get("image", "")).strip()
+        if not re.fullmatch(r"[a-z0-9][\w./:@-]{0,199}", image):
+            raise Fail("اسم ایمیج درست نیست. مثلاً: nginx:alpine", "Not a valid image name. Example: nginx:alpine")
+        inner = port_number(b.get("port") or 80, 1, "پورت برنامه درست نیست. معمولاً ۸۰ یا ۳۰۰۰ـه.",
+                            "The app port is not valid. Usually it is 80 or 3000.")
+        d = new_site(b.get("domain", ""))
+        port = next(x for x in range(3001, 4000) if x not in taken and not listening(x))
+        state["sites"].append({"domain": d, "kind": "docker", "port": port, "image": image, "inner": inner})
+        commit(users=False, caddy=True)
+        start_job(f"alirewa-site-{port}", CLI, "site-run", str(port), image, str(inner))
+        return
+    port = port_number(b.get("port"), 1024, "پورت باید بین 1024 تا 65535 باشه. مثلاً: 3001",
+                       "The port must be between 1024 and 65535. Example: 3001")
+    if port in taken:
+        raise Fail("این پورت قبلاً استفاده شده.", "This port is already in use.")
+    d = new_site(b.get("domain", ""))
+    state["sites"].append({"domain": d, "kind": "port", "port": port})
     commit(users=False, caddy=True)
+
+
+def listening(port):
+    with socket.socket() as s:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def unpack_site(path, folder):
+    """Extract an uploaded ZIP. The site starts at the folder that holds index.html."""
+    bad = Fail("این فایل ZIP سالم نیست.", "This ZIP file is damaged.")
+    try:
+        with zipfile.ZipFile(path) as z:
+            files = [i for i in z.infolist() if not i.is_dir() and not i.filename.startswith("__MACOSX/")]
+            if sum(i.file_size for i in files) > 300 * 10 ** 6 or len(files) > 20000:
+                raise Fail("سایت بعد از باز شدن خیلی بزرگه. سقفش ۳۰۰ مگابایته.", "The unpacked site is too big. The limit is 300 MB.")
+            homes = [i.filename[:-len("index.html")] for i in files if re.search(r"(^|/)index\.html$", i.filename)]
+            if not homes:
+                raise Fail("توی این ZIP فایل index.html نیست.", "There is no index.html in this ZIP.")
+            top = min(homes, key=lambda x: x.count("/"))
+            shutil.rmtree(folder, ignore_errors=True)
+            os.makedirs(folder, 0o755)
+            os.chmod(folder, 0o755)
+            for i in files:
+                rel = i.filename[len(top):]
+                if not i.filename.startswith(top) or ".." in rel.split("/") or rel.startswith("/") or "\\" in rel:
+                    continue
+                target = os.path.join(folder, rel)
+                os.makedirs(os.path.dirname(target), 0o755, exist_ok=True)
+                with z.open(i) as a, open(target, "wb") as out:
+                    shutil.copyfileobj(a, out)
+                os.chmod(target, 0o644)
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError):
+        raise bad
+
+
+def upload_site(domain, path):
+    """A new site from a ZIP, or new files for a site that was made this way."""
+    d = clean_domain(domain)
+    old = next((s for s in state["sites"] if s["domain"] == d and s["kind"] == "files"), None)
+    if not old:
+        new_site(d)
+    folder = f"{SITES}/{d}"
+    os.makedirs(SITES, 0o755, exist_ok=True)
+    try:
+        unpack_site(path, folder + ".new")
+        shutil.rmtree(folder, ignore_errors=True)
+        os.rename(folder + ".new", folder)
+    finally:
+        shutil.rmtree(folder + ".new", ignore_errors=True)
+    if not old:
+        state["sites"].append({"domain": d, "kind": "files"})
+        commit(users=False, caddy=True)
 
 
 def act_site_delete(b):
-    state["sites"] = [s for s in state["sites"] if s["domain"] != b.get("domain")]
+    site = next((s for s in state["sites"] if s["domain"] == b.get("domain")), None)
+    if not site:
+        return
+    state["sites"].remove(site)
     commit(users=False, caddy=True)
+    if site["kind"] == "files":
+        shutil.rmtree(f"{SITES}/{site['domain']}", ignore_errors=True)
+    if site["kind"] == "docker":
+        run(["systemctl", "stop", f"alirewa-site-{site['port']}"])
+        run([CLI, "site-stop", str(site["port"])])
+
+
+def act_service(b):
+    """Restart or update this server. Starts a little later, so that the answer gets out first."""
+    what = b.get("do")
+    if what not in ("restart", "update"):
+        raise Fail("این گزینه اینجا کاربرد نداره.", "Not available on this server.")
+    if job_state("alirewa-job") == "running":
+        raise Fail("یه کار دیگه هنوز داره انجام می‌شه. یکی دو دقیقه صبر کن.", "Another job is still running. Wait a minute or two.")
+    threading.Timer(4, lambda: start_job("alirewa-job", CLI, what)).start()
+
+
+def backup():
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as t:
+        t.add(ETC, arcname="alirewa-tunnel")
+    return out.getvalue()
+
+
+def restore(data):
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+            saved = json.load(t.extractfile("alirewa-tunnel/panel.json"))
+        role = saved["role"]
+    except (tarfile.TarError, KeyError, ValueError, OSError, EOFError, AttributeError, TypeError):
+        raise Fail("این فایل، پشتیبانِ این پنل نیست.", "This is not a backup of this panel.")
+    if role != state["role"]:
+        raise Fail("این پشتیبان مال اون یکی سروره.", "This backup belongs to the other server.")
+    with open(os.open(RESTORE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+        f.write(data)
+    start_job("alirewa-job", "/bin/bash", "-c", f"{CLI} restore {RESTORE}; rc=$?; rm -f {RESTORE}; exit $rc")
 
 
 def act_tunnel_use(b):
@@ -1079,7 +1246,7 @@ def act_tunnel_use(b):
 
 def act_tunnel_add(b):
     if state["role"] != "iran":
-        raise Fail("توکن برای سرور ایران است.", "The token belongs on the Iran server.")
+        raise Fail("توکن رو باید روی سرور ایران وارد کنی.", "The token belongs on the Iran server.")
     first = not tunnel_servers()
     cli("add", "-", stdin=str(b.get("token", "")))
     if first:
@@ -1098,9 +1265,9 @@ def act_tunnel_remove(b):
 
 def act_exit(b):
     if state["role"] != "iran" or b.get("exit") not in ("tunnel", "direct"):
-        raise Fail("این گزینه اینجا کاربرد ندارد.", "Not available on this server.")
+        raise Fail("این گزینه اینجا کاربرد نداره.", "Not available on this server.")
     if b["exit"] == "tunnel" and not tunnel_servers():
-        raise Fail("اول یک سرور خارج اضافه کن.", "Add a foreign server first.")
+        raise Fail("اول یه سرور خارج اضافه کن.", "Add a foreign server first.")
     state["exit"] = b["exit"]
     commit()
 
@@ -1115,7 +1282,7 @@ def act_test(b):
 
 def act_forget_iran(b):
     if state["role"] != "foreign":
-        raise Fail("این گزینه اینجا کاربرد ندارد.", "Not available on this server.")
+        raise Fail("این گزینه اینجا کاربرد نداره.", "Not available on this server.")
     cli("iran-ip", "none")
     state["remotes"].pop("iran", None)
     peers.pop("iran", None)
@@ -1126,9 +1293,9 @@ def act_forget_iran(b):
 def set_login(user, pw):
     user = user.strip() or state["password"]["user"]
     if not USER_RE.fullmatch(user):
-        raise Fail("نام کاربری ۳ تا ۳۲ حرف انگلیسی یا عدد باشد.", "Username: 3 to 32 letters or digits.")
+        raise Fail("نام کاربری باید ۳ تا ۳۲ حرف انگلیسی یا عدد باشه.", "Username: 3 to 32 letters or digits.")
     if len(pw) < 10:
-        raise Fail("رمز تازه باید دست‌کم ۱۰ نویسه باشد.", "The new password needs at least 10 characters.")
+        raise Fail("رمز جدید باید حداقل ۱۰ کاراکتر باشه.", "The new password needs at least 10 characters.")
     state["password"] = {**hash_password(pw), "user": user, "at": now_ms()}
     save()
     sessions.clear()
@@ -1136,7 +1303,7 @@ def set_login(user, pw):
 
 def act_password(b):
     if not check_password(str(b.get("old", ""))):
-        raise Fail("رمز فعلی درست نیست.", "The current password is wrong.")
+        raise Fail("رمز فعلی اشتباهه.", "The current password is wrong.")
     set_login(str(b.get("user", "")), str(b.get("new", "")))
     share()
 
@@ -1145,7 +1312,7 @@ def act_scan(b):
     """Try random Cloudflare addresses from inside Iran and keep the fastest that open our domain."""
     name = next((e["domain"] for _, e in entries() if e["cdn"]), None)
     if not name:
-        raise Fail("اول دامنهٔ سرور خارج را پشت کلادفلر بگذار.", "Put the foreign server's domain behind Cloudflare first.")
+        raise Fail("اول دامنهٔ سرور خارج رو ببر پشت کلودفلر.", "Put the foreign server's domain behind Cloudflare first.")
     nets = [ipaddress.ip_network(n) for n in ("104.16.0.0/13", "172.64.0.0/14", "162.159.0.0/16", "188.114.96.0/22")]
     found = []
     for _ in range(4):
@@ -1164,12 +1331,12 @@ ACTIONS = {
     "people/add": act_people_add, "people/toggle": act_people_toggle, "people/edit": act_people_edit,
     "people/delete": act_people_delete,
     "protocol": act_protocol, "sni": act_sni, "domain": act_domain, "clean": act_clean,
-    "sites/add": act_site_add, "sites/delete": act_site_delete, "tunnel/use": act_tunnel_use,
+    "sites/add": act_site_add, "sites/delete": act_site_delete, "service": act_service, "tunnel/use": act_tunnel_use,
     "tunnel/add": act_tunnel_add, "tunnel/remove": act_tunnel_remove, "tunnel/exit": act_exit,
     "tunnel/forget": act_forget_iran, "test": act_test, "scan": act_scan, "password": act_password,
 }
 # What one panel may do on the other server. The family and the password travel by merge() instead.
-REMOTE = {"protocol", "sni", "domain", "clean", "sites/add", "sites/delete", "tunnel/use", "tunnel/add",
+REMOTE = {"protocol", "sni", "domain", "clean", "sites/add", "sites/delete", "service", "tunnel/use", "tunnel/add",
           "tunnel/remove", "tunnel/exit", "test", "scan"}
 UNLOCKED = {"test", "scan"}  # slow and read-only, must not hold the lock
 
@@ -1190,7 +1357,7 @@ def dispatch(name, body):
         return 400, {"error": e.text}
     except (OSError, subprocess.SubprocessError) as e:
         sys.stderr.write(f"{name}: {e}\n")
-        return 500, {"error": {"fa": "سرور این کار را انجام نداد. لاگ: Alirewa logs",
+        return 500, {"error": {"fa": "سرور نتونست این کار رو انجام بده. گزارش سرور رو توی تنظیمات ببین.",
                                "en": "The server failed. Log: Alirewa logs"}}
 
 # ------------------------------------------------------------------- http
@@ -1246,7 +1413,7 @@ def sub_url(p):
 def status_line(p):
     """Name of the first, fake entry of a subscription: what is left, visible in every app."""
     if not allowed(p):
-        return "⛔ تمام شده، تمدید لازم است"
+        return "⛔ اعتبار تموم شده، تمدید کن"
     volume = f"{amount(p['quota'] - used(p))} مانده" if p["quota"] else "حجم نامحدود"
     days = f"{days_left(p)} روز مانده" if p["expires"] else "بدون تاریخ پایان"
     return f"{volume} | {days}"
@@ -1298,22 +1465,22 @@ def clash(p):
 
 
 WORDS = {
-    "fa": {"dir": "rtl", "title": "اتصال", "lead": "این صفحه فقط مال خودت است. لینکش را برای کسی نفرست.",
+    "fa": {"dir": "rtl", "title": "اتصال", "lead": "این صفحه فقط مال خودته. لینکش رو برای کسی نفرست.",
            "other": "English", "otherlang": "en", "device": "دستگاه", "android": "اندروید", "ios": "آیفون",
            "windows": "ویندوز", "mac": "مک", "volume": "حجم مانده", "time": "زمان مانده", "of": "{} از {}",
-           "nolimit": "نامحدود", "days": "{} روز", "over": "اعتبارت تمام شده. برای تمدید به مدیر خبر بده.",
-           "apps": "راه‌اندازی در دو قدم", "appsnote": "یک برنامه را نصب کن، بعد «وارد کردن» را بزن. همهٔ سرورها خودکار اضافه و به‌روز می‌شوند.",
-           "appscopy": "یک برنامه را نصب کن، همه را کپی کن و در برنامه «وارد کردن از کلیپ‌بورد» را بزن.",
-           "any": "هر برنامهٔ دیگر", "install": "نصب", "import": "وارد کردن", "copyall": "کپی همه", "subcopy": "کپی لینک اشتراک",
-           "ways": "لینک‌های جدا", "waysnote": "فقط اگر راه بالا جواب نداد.",
-           "iran": "از سرور ایران", "direct": "مستقیم به خارج",
-           "file": "گرفتن فایل", "copy": "کپی لینک", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن را کپی کن",
-           "yes": "این دستگاه الان از وی‌پی‌ان رد می‌شود", "no": "این دستگاه الان به وی‌پی‌ان وصل نیست"},
+           "nolimit": "نامحدود", "days": "{} روز", "over": "اعتبارت تموم شده. برای تمدید به مدیر پیام بده.",
+           "apps": "چطوری وصل بشم؟", "appsnote": "یکی از این برنامه‌ها رو نصب کن و بعد «افزودن به برنامه» رو بزن. همهٔ سرورها خودشون اضافه می‌شن.",
+           "appscopy": "یکی از این برنامه‌ها رو نصب کن، «کپی همه» رو بزن و توی برنامه از کلیپ‌بورد واردش کن.",
+           "any": "برنامهٔ دیگه‌ای داری؟", "install": "نصب", "import": "افزودن به برنامه", "copyall": "کپی همه", "subcopy": "کپی لینک اشتراک",
+           "ways": "لینک تکی سرورها", "waysnote": "اگه روش بالا جواب نداد",
+           "iran": "از سرور ایران", "direct": "اتصال مستقیم به خارج",
+           "file": "دانلود فایل", "copy": "کپی لینک", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن رو کپی کن",
+           "yes": "الان به وی‌پی‌ان وصلی", "no": "الان به وی‌پی‌ان وصل نیستی"},
     "en": {"dir": "ltr", "title": "Connect", "lead": "This page is only for you. Do not share its link.",
            "other": "فارسی", "otherlang": "fa", "device": "Device", "android": "Android", "ios": "iPhone",
            "windows": "Windows", "mac": "Mac", "volume": "Data left", "time": "Time left", "of": "{} of {}",
            "nolimit": "Unlimited", "days": "{} days", "over": "Your plan has ended. Ask the admin to renew it.",
-           "apps": "Set up in two steps", "appsnote": "Install one app, then press Import. Every server is added and stays up to date.",
+           "apps": "How do I connect?", "appsnote": "Install one app, then press Import. Every server is added and stays up to date.",
            "appscopy": "Install one app, copy everything, then choose import from clipboard in the app.",
            "any": "Any other app", "install": "Install", "import": "Import", "copyall": "Copy all", "subcopy": "Copy subscription link",
            "ways": "Separate links", "waysnote": "Only if the way above does not work.",
@@ -1400,7 +1567,10 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in extra:
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except ConnectionError:  # the other side left, for example during a tunnel change
+            self.close_connection = True
 
     def json(self, code, data, extra=()):
         self.reply(code, json.dumps(data, ensure_ascii=False), "application/json", extra)
@@ -1432,6 +1602,15 @@ class Handler(BaseHTTPRequestHandler):
                 if state["role"] != "foreign":
                     return self.json(404, {})
                 return self.json(200, {"token": cli("token").strip()})
+            if name in ("api/backup", "api/logs"):
+                if not self.session():
+                    return self.json(401, {"error": "login"})
+                if name == "api/logs":
+                    return self.json(200, {"text": run(["journalctl", "-u", "alirewa-*", "-u", "caddy", "-n", "150", "--no-pager", "-o", "short-iso"])[1]})
+                with lock:
+                    data = backup()
+                return self.reply(200, data, "application/gzip", [("Content-Disposition",
+                                  f"attachment; filename=alirewa-{my_id()}-{time.strftime('%Y%m%d')}.tar.gz")])
             m = re.fullmatch(r"api/qr/(\w+)/([\w-]+)/(\w+)\.svg", name)
             if m and self.session():
                 p = next((p for p in state["people"] if p["id"] == m.group(1)), None)
@@ -1504,6 +1683,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/sync", "/rpc") and state["role"] == "foreign" and not self.headers.get("X-Forwarded-For") \
                 and 0 < size < 500000:
             return self.peer(path, size)
+        if path in (base + "sites/upload", base + "restore"):
+            return self.upload(path[len(base):], size)
         # The custom header cannot be sent cross-site without a CORS preflight.
         if not path.startswith(base) or not 0 <= size <= 20000 or self.headers.get("X-Panel") != "1":
             self.close_connection = True
@@ -1513,7 +1694,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise ValueError
         except ValueError:
-            return self.json(400, {"error": {"fa": "درخواست خوانده نشد.", "en": "Bad request."}})
+            return self.json(400, {"error": {"fa": "درخواست خونده نشد.", "en": "Bad request."}})
         name = path[len(base):]
         if name == "login":
             return self.login(body)
@@ -1534,6 +1715,35 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(code, data)
         with lock:
             return self.json(200, overview())
+
+    def upload(self, name, size):
+        """A file as the plain request body."""
+        self.close_connection = True  # the body may stay unread
+        if self.headers.get("X-Panel") != "1" or not self.session():
+            return self.json(401, {"error": "login"})
+        limit = 100 if name == "sites/upload" else 5
+        if not 0 < size <= limit * 10 ** 6:
+            return self.json(400, {"error": {"fa": f"فایل باید کمتر از {limit} مگابایت باشه.", "en": f"The file must be under {limit} MB."}})
+        try:
+            with tempfile.TemporaryFile() as f:
+                while size:
+                    part = self.rfile.read(min(size, 1 << 16))
+                    if not part:
+                        return self.json(400, {"error": {"fa": "آپلود نصفه موند. دوباره بزن.", "en": "The upload stopped halfway. Try again."}})
+                    f.write(part)
+                    size -= len(part)
+                f.seek(0)
+                with lock:
+                    if name == "restore":
+                        restore(f.read())
+                    else:
+                        upload_site(parse_qs(urlsplit(self.path).query).get("domain", [""])[0], f)
+                    return self.json(200, overview())
+        except Fail as e:
+            self.json(400, {"error": e.text})
+        except OSError as e:
+            sys.stderr.write(f"upload: {e}\n")
+            self.json(500, {"error": {"fa": "فایل ذخیره نشد. شاید دیسک پره.", "en": "The file was not saved. The disk may be full."}})
 
     def peer(self, what, size):
         """Requests from the Iran panel, which arrive through the tunnel only."""
@@ -1557,13 +1767,13 @@ class Handler(BaseHTTPRequestHandler):
         ip, now = self.client(), time.time()
         recent = [t for t in failures.get(ip, []) if t > now - 900]
         if len(recent) >= 6:
-            return self.json(429, {"error": {"fa": "تلاش‌ها زیاد بود. یک ربع دیگر امتحان کن.", "en": "Too many attempts. Try again in 15 minutes."}})
+            return self.json(429, {"error": {"fa": "زیاد اشتباه زدی. یه ربع دیگه امتحان کن.", "en": "Too many attempts. Try again in 15 minutes."}})
         good = check_password(str(body.get("password", ""))[:200])
         if not good or str(body.get("user", "")).strip().lower() != state["password"]["user"].lower():
             if len(failures) > 5000:
                 failures.clear()
             failures[ip] = recent + [now]
-            return self.json(403, {"error": {"fa": "نام کاربری یا رمز درست نیست.", "en": "Wrong username or password."}})
+            return self.json(403, {"error": {"fa": "نام کاربری یا رمز اشتباهه.", "en": "Wrong username or password."}})
         failures.pop(ip, None)
         for k in [k for k, t in sessions.items() if t < now]:
             del sessions[k]

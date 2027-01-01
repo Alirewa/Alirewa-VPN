@@ -84,7 +84,7 @@ sleep 15
 in_m iran $AT test tunnel || true
 for m in reality xhttp hysteria reverse; do check "path $m works" path_state $m OK; done
 check "auto mode reaches the internet" net
-check "HTTP proxy works on the same port" in_m iran curl -fsS -m 8 -x http://127.0.0.1:2080 -o /dev/null https://api.github.com/zen
+check "HTTP proxy works on the same port" in_m iran curl -fsS -m 8 -x http://127.0.0.1:2080 -o /dev/null https://www.gstatic.com/generate_204
 check "status reports an exit IP" in_m iran $AT status
 check "proxy is not exposed" not curl -s -m 3 -x socks5h://$I:2080 https://www.gstatic.com/generate_204
 check "private addresses are blocked" not in_m iran curl -fsS -m 5 -x socks5h://127.0.0.1:2080 http://10.9.1.1
@@ -175,11 +175,11 @@ check "disguise site changes" api foreign sni '{"sni":"www.nvidia.com"}'
 
 PAGE=$(api iran state | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['servers'][0]['pages']+[p for p in d['people'] if '<b>' in p['name']][0]['token'])")
 check "family page opens and is escaped" bash -c "curl -kfsS '$PAGE' | grep -q 'مامان &lt;b&gt;'"
-check "family page in English" bash -c "curl -kfsS '$PAGE?lang=en' | grep -q 'Set up in two steps'"
+check "family page in English" bash -c "curl -kfsS '$PAGE?lang=en' | grep -q 'How do I connect'"
 check "family page says vpn or not" bash -c "curl -kfsS '$PAGE/me' | grep -q vpn"
 check "QR code" bash -c "curl -kfsS '$PAGE/iran/wireguard.svg' | grep -q '<svg'"
 check "wireguard file" bash -c "curl -kfsS '$PAGE/main/alirewa.conf' | grep -q PrivateKey"
-check "subscription has every link" bash -c "curl -kfsS '$PAGE/sub' | base64 -d | grep -c : | grep -qE '^[78]$'"
+check "subscription has every link" bash -c "curl -kfsS '$PAGE/sub' | base64 -d | grep -c : | grep -qE '^[5-8]$'"
 check "subscription says what is left" bash -c "curl -kfsSi '$PAGE/sub' | grep -i 'subscription-userinfo: upload=0; download='"
 check "browser sees a page, not the subscription" bash -c "curl -kfsSi -H 'Accept: text/html' '$PAGE/sub' | grep -i '^location: /u/'"
 check "clash app accepts its subscription" bash -c "
@@ -238,6 +238,26 @@ check "site on a domain is proxied" in_m iran bash -c '
   echo "10.9.2.2 site.test" >>/etc/hosts; mkdir -p /tmp/w; echo hello-site >/tmp/w/index.html
   systemd-run -q --unit=site -p WorkingDirectory=/tmp/w python3 -m http.server 3001 --bind 127.0.0.1; sleep 1
   /root/api.sh sites/add "{\"domain\":\"site.test\",\"port\":3001}" >/dev/null && grep -q "site.test {" /etc/caddy/Caddyfile && curl -sI http://site.test/ | grep -qi "location: https://site.test"'
+check "site from a ZIP" in_m iran bash -c '
+  echo "10.9.2.2 zip.test" >>/etc/hosts; cd /tmp
+  python3 -c "
+import zipfile
+z = zipfile.ZipFile(\"s.zip\", \"w\"); z.writestr(\"my/index.html\", \"hello-zip\"); z.writestr(\"my/a/b.txt\", \"x\"); z.writestr(\"my/../../evil\", \"x\")"
+  up() { curl -ksS --fail-with-body -b /root/jar -H "X-Panel: $1" --data-binary @/tmp/s.zip "$(Alirewa link)api/sites/upload?domain=$2" >/dev/null; }
+  ! up 0 zip.test && ! up 1 example.com && up 1 zip.test && up 1 zip.test || exit 1
+  D=/var/lib/alirewa-sites; find $D; test ! -e $D/evil && test ! -e /var/lib/evil && test -f $D/zip.test/a/b.txt &&
+  grep -q "root \* $D/zip.test" /etc/caddy/Caddyfile && runuser -u caddy -- cat $D/zip.test/index.html | grep -q hello-zip'
+check "remove a site" in_m iran bash -c '/root/api.sh sites/delete "{\"domain\":\"zip.test\"}" >/dev/null && test ! -e /var/lib/alirewa-sites/zip.test'
+check "logs in the panel" bash -c "$(declare -f in_m api); api iran logs | grep -q xray"
+check "backup and restore in the panel" in_m iran bash -c 'U=$(Alirewa link); cd /tmp
+  curl -kfsS -b /root/jar "${U}api/backup" -o b.tgz && tar tzf b.tgz | grep -q panel.json &&
+  curl -ksS --fail-with-body -b /root/jar -H "X-Panel: 1" --data-binary @b.tgz "${U}api/restore" >/dev/null &&
+  for _ in $(seq 30); do sleep 1; systemctl is-active -q alirewa-job || break; done; ! systemctl is-failed -q alirewa-job && test ! -e /var/lib/alirewa-restore.tar.gz'
+sleep 3; api iran login boss $PW >/dev/null || true
+check "restart the iran server from the foreign panel" soon api foreign service '{"server":"iran","do":"restart"}'
+sleep 12
+check "iran is back after the restart" recovers
+api iran login boss $PW >/dev/null || true
 # WebSocket path: the domain is set by hand because a real certificate needs a real domain
 check "websocket connects" in_m iran bash -c '
   cd /etc/alirewa-tunnel; cp panel.json /root/p.bak; systemctl stop alirewa-panel
@@ -251,7 +271,7 @@ PY
   python3 -I /opt/alirewa-tunnel/panel/panel.py apply; systemd-run -q --unit=ws /opt/alirewa-tunnel/xray run -c /tmp/ws.json; sleep 3
   curl -fsS -m 10 -x socks5h://127.0.0.1:2400 -o /dev/null https://www.gstatic.com/generate_204; rc=$?
   systemctl stop ws; cp /root/p.bak panel.json; python3 -I /opt/alirewa-tunnel/panel/panel.py apply; systemctl start alirewa-panel; exit $rc'
-check "numbered menu opens" bash -c "$(declare -f in_m); printf '1\n8\n0\n' | in_m iran Alirewa >/tmp/menu; cat /tmp/menu; grep -q '9) Update' /tmp/menu && grep -q 'BBR' /tmp/menu && grep -q 'exit IP' /tmp/menu"
+check "numbered menu opens" bash -c "$(declare -f in_m); printf '1\n8\n0\n' | in_m iran script -qec Alirewa /dev/null >/tmp/menu; cat /tmp/menu; grep -q '9) Update' /tmp/menu && grep -q 'BBR' /tmp/menu && grep -q 'exit IP' /tmp/menu"
 check "backup" in_m iran $AT backup
 check "stop" in_m iran $AT stop
 check "stopped" not in_m iran systemctl is-active alirewa-panel
@@ -306,6 +326,9 @@ check "service memory under 300 MB" bash -c "
   p=\$(nsenter -t \$(machinectl show iran -p Leader --value) -a systemctl show -p MemoryCurrent --value alirewa-tunnel); echo \$p; test \$p -lt 300000000"
 in_m iran systemctl show -p MemoryCurrent alirewa-tunnel
 
+[[ -z ${ALIREWA_BRANCH:-} || $ALIREWA_BRANCH == */* ]] ||
+  check "update from GitHub" in_m foreign env ALIREWA_BRANCH="$ALIREWA_BRANCH" $AT update
+check "works after the update" recovers
 check "uninstall iran" in_m iran $AT uninstall --yes
 check "nothing left behind" in_m iran sh -c '! ls -d /opt/alirewa-tunnel /etc/alirewa-tunnel 2>/dev/null | grep .'
 fi

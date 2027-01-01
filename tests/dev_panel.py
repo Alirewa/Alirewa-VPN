@@ -10,6 +10,11 @@ key = lambda: base64.b64encode(os.urandom(32)).decode()
 P.xray_keys = lambda kind: (key(), key())
 P.apply_users = P.apply_caddy = P.collect_stats = P.probe = P.keep_relays = P.share = lambda: None
 P.self_test = P.act_scan = lambda *a: time.sleep(1)
+P.run = lambda *a, **k: (0, "sample log line\n" * 5, "")
+P.job_state = lambda unit: ""
+P.start_job = lambda *a: None
+P.version = lambda: "0.3.0"
+P.SITES = P.ETC + "/sites"
 P.find_sni = lambda names=(): (names or ["www.digikala.com"])[0]
 P.require_dns = lambda d, cdn=None: False
 P.cli = lambda *a, stdin=None: "AT1." + "x" * 400
