@@ -1106,6 +1106,7 @@ cmd_update() {
   install_xray
   install_self
   install_unit
+  add_swap
   apply_config
   panel apply
   systemctl restart alirewa-panel
