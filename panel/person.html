@@ -11,14 +11,12 @@
 <body data-copied="{{copied}}" data-copythis="{{copythis}}" data-yes="{{yes}}" data-no="{{no}}">
 <main class="person">
   <header class="head">
-    <h1>{{title}} <bdi>{{name}}</bdi></h1>
+    <div class="stack"><h1><bdi>{{name}}</bdi></h1><p id="me" class="me" role="status"></p></div>
     <a class="btn btn--quiet" href="?lang={{otherlang}}" lang="{{otherlang}}">{{other}}</a>
   </header>
-  <p class="note">{{lead}}</p>
-  {{places}}
-  <p id="me" class="callout" role="status" hidden></p>
   {{over}}
-  <section class="pair pair--tight">{{usage}}</section>
+  <section class="card plan">{{usage}}</section>
+  {{subscribe}}
   <section class="card">
     <div class="stack"><h2>{{apps}}</h2><p class="note">{{how}}</p></div>
     <div class="seg seg--four" role="group" aria-label="{{device}}">
@@ -28,14 +26,22 @@
       <button type="button" data-device="mac" data-icon="computer">{{mac}}</button>
     </div>
     {{guides}}
-    {{subscribe}}
   </section>
-  <details class="card">
-    <summary><strong>{{ways}}</strong> <span class="note">{{waysnote}}</span></summary>
+  <section class="card">
+    <div class="head"><div class="stack"><h2>{{ways}}</h2><p class="note">{{waysnote}}</p></div>{{all}}</div>
     {{configs}}
-  </details>
+  </section>
+  <p class="small">{{lead}}</p>
 </main>
-<div id="toast" role="status" aria-live="polite"></div>
+<dialog class="popup popup--small" id="qr" aria-labelledby="qr-title">
+  <div class="popup-in">
+    <div class="head"><h2 id="qr-title"></h2><button type="button" class="ibtn" data-close data-icon="close" aria-label="{{close}}"></button></div>
+    <img class="qr" alt="{{qr}}">
+    <p class="note">{{scan}}</p>
+    <button type="button" class="btn btn--primary" data-icon="copy" id="qr-copy">{{copy}}</button>
+  </div>
+</dialog>
+<div id="toast" role="status" aria-live="polite" popover="manual"></div>
 <script src="/assets/icons.js"></script>
 <script src="/assets/person.js"></script>
 </body>

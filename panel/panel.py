@@ -2077,23 +2077,23 @@ WORDS = {
            "other": "English", "otherlang": "en", "device": "دستگاه", "android": "اندروید", "ios": "آیفون",
            "windows": "ویندوز", "mac": "مک", "volume": "حجم باقی‌مونده", "time": "زمان باقی‌مونده", "of": "از {}", "used": "مصرف: {}",
            "nolimit": "نامحدود", "days": "{} روز", "over": "اعتبارت تموم شده. برای تمدید به مدیر پیام بده.",
-           "apps": "چطوری وصل بشم؟", "appsnote": "یکی از این برنامه‌ها رو نصب کن و بعد «افزودن به برنامه» رو بزن. همهٔ سرورها خودشون اضافه می‌شن.",
-           "appscopy": "یکی از این برنامه‌ها رو نصب کن، «کپی همه» رو بزن و توی برنامه از کلیپ‌بورد واردش کن.",
-           "any": "برنامهٔ دیگه‌ای داری؟", "install": "دانلود", "version": "نسخهٔ {}", "places": "هم‌زمان روی {} دستگاه کار می‌کنه.", "import": "افزودن به برنامه", "copyall": "کپی همه", "subcopy": "کپی لینک اشتراک",
-           "ways": "لینک تکی سرورها", "waysnote": "اگه روش بالا جواب نداد",
-           "iran": "از سرور ایران", "direct": "اتصال مستقیم به {}",
-           "file": "دانلود فایل", "copy": "کپی لینک", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن رو کپی کن",
+           "apps": "برنامه", "appsnote": "یکی رو نصب کن و «افزودن به برنامه» رو بزن. اگه این دکمه رو نداشت، لینک اشتراک رو کپی کن و توی برنامه واردش کن.",
+           "appscopy": "یکی رو نصب کن، «کپی همه» رو بزن و توی برنامه از کلیپ‌بورد واردش کن.",
+           "sub": "لینک اشتراک", "subnote": "همهٔ سرورها رو یکجا به برنامه اضافه می‌کنه و خودش به‌روز می‌مونه.", "scan": "با برنامهٔ روی گوشی این کد رو اسکن کن.", "close": "بستن",
+           "install": "دانلود", "version": "نسخهٔ {}", "places": "هم‌زمان روی {} دستگاه کار می‌کنه.", "import": "افزودن به برنامه", "copyall": "کپی همه", "ways": "کانفیگ‌ها، تک‌تک", "waysnote": "اگه یکی وصل نشد، یکی دیگه رو امتحان کن.", "way": "مسیر",
+           "iran": "از طریق ایران", "direct": "مستقیم به {}",
+           "file": "دانلود فایل", "copy": "کپی", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن رو کپی کن",
            "yes": "الان به وی‌پی‌ان وصلی", "no": "الان به وی‌پی‌ان وصل نیستی"},
     "en": {"dir": "ltr", "title": "Connect", "lead": "This page is only for you. Do not share its link.",
            "other": "فارسی", "otherlang": "fa", "device": "Device", "android": "Android", "ios": "iPhone",
            "windows": "Windows", "mac": "Mac", "volume": "Data left", "time": "Time left", "of": "of {}", "used": "Used: {}",
            "nolimit": "Unlimited", "days": "{} days", "over": "Your plan has ended. Ask the admin to renew it.",
-           "apps": "How do I connect?", "appsnote": "Install one app, then press Import. Every server is added and stays up to date.",
-           "appscopy": "Install one app, copy everything, then choose import from clipboard in the app.",
-           "any": "Any other app", "install": "Download", "version": "Version {}", "places": "Works on {} devices at the same time.", "import": "Import", "copyall": "Copy all", "subcopy": "Copy subscription link",
-           "ways": "Separate links", "waysnote": "Only if the way above does not work.",
-           "iran": "Through the Iran server", "direct": "Straight to {}",
-           "file": "Get file", "copy": "Copy link", "qr": "QR code", "copied": "Copied", "copythis": "Copy this text",
+           "apps": "App", "appsnote": "Install one and press Import. If it has no such button, copy the subscription link and add it in the app.",
+           "appscopy": "Install one, press Copy all, then import from the clipboard in the app.",
+           "sub": "Subscription link", "subnote": "Adds every server to the app at once and keeps them up to date.", "scan": "Scan this code with the app on your phone.", "close": "Close",
+           "install": "Download", "version": "Version {}", "places": "Works on {} devices at the same time.", "import": "Import", "copyall": "Copy all", "ways": "Configs, one by one", "waysnote": "If one does not connect, try another.", "way": "Route",
+           "iran": "Through Iran", "direct": "Direct to {}",
+           "file": "Get file", "copy": "Copy", "qr": "QR code", "copied": "Copied", "copythis": "Copy this text",
            "yes": "This device is going through the VPN", "no": "This device is not connected to the VPN"},
 }
 
@@ -2109,57 +2109,63 @@ def person_page(p, lang):
         text = amount(b).translate(fa)
         return text.replace("GB", "گیگابایت").replace("MB", "مگابایت") if lang == "fa" else text
 
-    def tile(icon, label, text, more="", left=0, full=0):
-        bar = (f'<progress class="{"low" if left <= full / 10 else ""}" value="{left}" max="{full}" aria-label="{label}"></progress>'
-               if full else "")
-        return (f'<div class="card usage"><span class="small" data-icon="{icon}">{label}</span><strong class="big">{text}</strong>'
-                f'<span class="small">{more}</span>{bar}</div>')
+    def fact(icon, label, text, more=""):
+        return (f'<div class="usage"><span class="small" data-icon="{icon}">{label}</span><strong class="big">{text}</strong>'
+                f'<span class="small">{more}</span></div>')
+
+    def copy(text, label, style=""):
+        return f'<button class="btn{style}" type="button" data-icon="copy" data-copy="{html.escape(text)}">{label}</button>'
+
+    def scan(src, name, text):
+        return (f'<button class="btn btn--quiet" type="button" data-icon="qr" data-qr="{p["token"]}/{src}.svg" data-name="{html.escape(name)}" '
+                f'data-text="{html.escape(text)}" aria-haspopup="dialog"><span>{w["qr"]}</span></button>')
     with open(WEB + "/person.html", encoding="utf-8") as f:
         page = f.read()
-    left = max(0, p["quota"] - used(p))
-    usage = tile("data", w["volume"], size(left), w["of"].format(size(p["quota"])), left, p["quota"]) if p["quota"] else \
-        tile("data", w["volume"], w["nolimit"], w["used"].format(size(used(p))))
-    days = p["wait"] or days_left(p)
-    usage += tile("clock", w["time"], w["nolimit"] if days is None else w["days"].format(str(days).translate(fa)))
+    left, days = max(0, p["quota"] - used(p)), p["wait"] or days_left(p)
+    usage = fact("data", w["volume"], size(left), w["of"].format(size(p["quota"]))) if p["quota"] else \
+        fact("data", w["volume"], w["nolimit"], w["used"].format(size(used(p))))
+    usage += fact("clock", w["time"], w["nolimit"] if days is None else w["days"].format(str(days).translate(fa)))
+    if p["quota"]:
+        usage += f'<progress class="{"low" if left <= p["quota"] / 10 else ""}" value="{left}" max="{p["quota"]}" aria-label="{w["volume"]}"></progress>'
+    if p["devices"]:
+        usage += f'<p class="small">{w["places"].format(str(p["devices"]).translate(fa))}</p>'
     over = "" if allowed(p) else f'<p class="callout callout--warn">{w["over"]}</p>'
-    found = all_links(p, True)
-    url = sub or "\n".join(t for _, items in found for k, t in items if k != "wireguard")
-    copy = (f'<button class="btn{{}}" type="button" data-icon="copy" data-copy="{html.escape(url)}">{w["subcopy"] if sub else w["copyall"]}</button>')
+    found, ends = all_links(p, True), dict(entries())
+    everything = "\n".join(t for _, items in found for k, t in items if k != "wireguard")
+    subscribe = (f'<section class="card sub"><div class="stack"><h2>{w["sub"]}</h2><p class="note">{w["subnote"]}</p></div>'
+                 f'<div class="sub-do"><code class="code" dir="ltr">{html.escape(sub)}</code><div class="actions">{copy(sub, w["copy"], " btn--primary")}'
+                 f'{scan("sub/sub", w["sub"], sub)}</div></div><img class="qr" src="{p["token"]}/sub/sub.svg" alt="{w["qr"]}"></section>') if sub else ""
     guides = ""
     for device, apps in APPS.items():
         rows = []
         for a in apps:
             deep = sub and a["add"].format(enc=quote(sub, safe=""), url=sub, name="AlirewaPanel")
-            add = f'<a class="btn btn--primary" href="{html.escape(deep)}" data-icon="plus">{w["import"]}</a>' if deep else copy.format(" btn--primary")
+            add = f'<a class="btn" href="{html.escape(deep)}" data-icon="plus">{w["import"]}</a>' if deep else ""
             new = app_links(a)
             version_ = f'<span class="small">{w["version"].format("<bdi>" + new["version"] + "</bdi>")}</span>' if new["version"] else ""
-            get = "".join(f'<a class="btn" href="{html.escape(url_)}" rel="noreferrer" data-icon="download">{w["install"]}'
+            get = "".join(f'<a class="btn btn--quiet" href="{html.escape(url_)}" rel="noreferrer" data-icon="download"><span>{w["install"]}</span>'
                           f'{" " + label if label else ""}</a>' for label, url_ in new["links"])
-            rows.append(f'<li class="config app"><img class="app-icon" src="/assets/{a["icon"]}.png" width="44" height="44" alt="">'
+            rows.append(f'<li class="line line--app"><img class="app-icon" src="/assets/{a["icon"]}.png" width="40" height="40" alt="">'
                         f'<div class="stack"><strong><bdi>{a["name"]}</bdi></strong>{version_}</div><div class="actions">{get}{add}</div></li>')
-        guides += f'<ul class="configs" data-for="{device}" hidden>{"".join(rows)}</ul>'
-    subscribe = (f'<div class="config"><span>{w["any"]}</span><div class="actions">{copy.format("")}'
-                 f'<button class="btn btn--quiet" type="button" data-icon="qr" data-qr="{p["token"]}/sub/sub.svg" aria-expanded="false">{w["qr"]}</button>'
-                 f'</div><img class="qr" alt="{w["qr"]}" hidden></div>') if sub else ""
-    groups, ends = [], dict(entries())
+        guides += f'<ul class="lines" data-for="{device}" hidden>{"".join(rows)}</ul>'
+    tabs, groups = "", ""
     for where, items in found:
         rows = []
         for key, text in items:
-            at = f"{p['token']}/{where}"
-            rows.append(
-                f'<li class="config"><span class="who" data-icon="{key}"><bdi>{NAMES[key]}</bdi></span><div class="actions">' +
-                (f'<a class="btn" href="{at}/alirewa.conf" data-icon="download" download>{w["file"]}</a>' if key == "wireguard" else
-                 f'<button class="btn" type="button" data-icon="copy" data-copy="{html.escape(text)}">{w["copy"]}</button>') +
-                f'<button class="btn btn--quiet" type="button" data-icon="qr" data-qr="{at}/{key}.svg" '
-                f'aria-expanded="false">{w["qr"]}</button></div>'
-                f'<img class="qr" alt="{w["qr"]}, {NAMES[key]}" hidden></li>')
+            port, net = ends[where]["port"] if key == "ws" else PROTOCOLS[key][0], PROTOCOLS[key][1].upper()
+            file = f'<a class="btn btn--quiet" href="{p["token"]}/{where}/alirewa.conf" data-icon="download" download><span>{w["file"]}</span></a>' if key == "wireguard" else ""
+            rows.append(f'<li class="line"><span class="chip" data-icon="{key}"></span><div class="stack"><strong><bdi>{NAMES[key]}</bdi></strong>'
+                        f'<span class="small"><bdi dir="ltr">{net} {port}</bdi></span></div><div class="actions">{file}{scan(f"{where}/{key}", NAMES[key], text)}{copy(text, w["copy"])}</div></li>')
         code = ends[where].get("country", "")
         flag = f'<img class="flag" src="/assets/flags/{code.lower()}.svg" width="20" height="20" alt="">' if code in COUNTRIES else ""
         name = place(where, list(ends.items()), lang == "en") if code in COUNTRIES else {"fa": "خارج", "en": "the foreign server"}[lang]
-        head = f'<h3>{flag}{w["iran"] if where == "iran" else w["direct"].format(html.escape(name))}</h3>' if len(found) > 1 else ""
-        groups.append(f'<div class="group">{head}<ul class="configs">{"".join(rows)}</ul></div>')
-    values = {**w, "lang": lang, "guides": guides, "configs": "".join(groups), "subscribe": subscribe, "usage": usage,
-              "over": over, "places": f'<p class="note">{w["places"].format(str(p["devices"]).translate(fa))}</p>' if p["devices"] else "", "how": w["appsnote"] if sub else w["appscopy"], "name": html.escape(p["name"])}
+        tabs += f'<button type="button" data-route="{where}">{flag}{w["iran"] if where == "iran" else w["direct"].format(html.escape(name))}</button>'
+        groups += f'<ul class="lines"{f" data-from={chr(34)}{where}{chr(34)}" if len(found) > 1 else ""}>{"".join(rows)}</ul>'
+    if len(found) > 1:
+        groups = f'<div class="tabs" role="group" aria-label="{w["way"]}">{tabs}</div>{groups}'
+    values = {**w, "lang": lang, "guides": guides, "configs": groups, "subscribe": subscribe, "usage": usage, "over": over,
+              "all": copy(everything, w["copyall"], "" if sub else " btn--primary") if everything else "",
+              "how": w["appsnote"] if sub else w["appscopy"], "name": html.escape(p["name"])}
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], page)
 
 

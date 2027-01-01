@@ -254,7 +254,8 @@ check "disguise site changes" api foreign sni '{"sni":"www.nvidia.com"}'
 
 PAGE=$(api iran state | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['servers'][0]['pages']+[p for p in d['people'] if '<b>' in p['name']][0]['token'])")
 check "family page opens and is escaped" bash -c "curl -kfsS '$PAGE' | grep -q 'مامان &lt;b&gt;'"
-check "family page in English" bash -c "curl -kfsS '$PAGE?lang=en' | grep -q 'How do I connect'"
+check "family page in English" bash -c "curl -kfsS '$PAGE?lang=en' | grep -q 'Configs, one by one'"
+check "family page: every config can be copied and scanned" bash -c "curl -kfsS '$PAGE' >/tmp/page; for x in 'vless://' 'hysteria2://' 'ss://' '\[Interface\]'; do grep -q \"data-copy=\\\"\$x\" /tmp/page || exit 1; done; grep -q 'data-qr=\"[^\"]*/iran/reality.svg' /tmp/page"
 check "family page says vpn or not" bash -c "curl -kfsS '$PAGE/me' | grep -q vpn"
 check "QR code" bash -c "curl -kfsS '$PAGE/iran/wireguard.svg' | grep -q '<svg'"
 check "wireguard file" bash -c "curl -kfsS '$PAGE/main/alirewa.conf' | grep -q PrivateKey"

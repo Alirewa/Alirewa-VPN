@@ -207,12 +207,27 @@ let answer = null;
 function ask(title, body, button, run, plain) {
   answer = run;
   question.innerHTML = `<div class="popup-in"><div class="head"><h2 id="ask-title">${title}</h2>${closer()}</div>${body}${button ? `<div class="actions"><button type="button" class="btn ${plain ? 'btn--primary' : 'btn--danger'}" data-yes>${plain ? '' : icon('trash')}${button}</button><button type="button" class="btn btn--quiet" data-close>${L('انصراف', 'Cancel')}</button></div>` : ''}</div>`;
+  question.className = 'popup popup--small';
   question.showModal();
 }
 question.addEventListener('click', e => {
   if (e.target.closest('[data-yes]')) { question.close(); answer(); } else if (e.target === question || e.target.closest('[data-close]')) question.close();
 });
 const person = id => data.people.find(p => p.id === id);
+// Every link of one person, each with its own copy and QR button.
+function askLinks(p) {
+  const at = iran() && known(iran()) ? iran() : data.servers.find(s => s.id === data.me), trusted = [at, ...data.servers].find(s => known(s) && s.online && s.domain && (s.trusted ?? s.cert));
+  const page = (trusted || at).pages + p.token, sub = trusted ? page + '/sub' : '';
+  const line = (i, name, more, text, qr) => `<li class="line"><span class="chip">${icon(i)}</span><div class="stack"><strong><bdi>${name}</bdi></strong><span class="small">${more}</span></div>
+    <div class="actions">${qr ? `<button type="button" class="btn btn--quiet" data-act="qr-here" data-src="api/qr/${p.id}/${qr}.svg" aria-expanded="false">${icon('qr')}<span>${L('کد QR', 'QR code')}</span></button>` : ''}<button type="button" class="btn" data-act="copy" data-text="${esc(text)}">${icon('copy')}${L('کپی', 'Copy')}</button></div></li>`;
+  const every = p.groups.flatMap(g => g.links).filter(l => l.key !== 'wireguard').map(l => l.text).join('\n');
+  ask(L('لینک‌های ', 'Links of ') + `<bdi>${esc(p.name)}</bdi>`, `<ul class="lines">
+    ${line('users', L('صفحهٔ کاربر', 'User page'), L('همین رو براش بفرست؛ همه‌چیز توشه', 'Send this one, it has everything'), page)}
+    ${sub ? line('link', L('لینک اشتراک', 'Subscription link'), L('همهٔ سرورها یکجا توی برنامه', 'Every server at once in the app'), sub, 'sub/sub') : ''}</ul>
+    ${p.groups.map((g, i) => `<section class="stack stack--wide"><div class="head"><h3>${g.from === 'iran' ? L('از طریق ایران', 'Through Iran') : L('مستقیم به ', 'Direct to ') + titleOf(g.from)}</h3>${i || !every ? '' : `<button type="button" class="btn btn--quiet" data-act="copy" data-text="${esc(every)}">${icon('copy')}${L('کپی همهٔ کانفیگ‌ها', 'Copy all configs')}</button>`}</div>
+      <ul class="lines">${g.links.map(l => line(l.key, NAME[l.key], ltr(data.ports[l.key].net.toUpperCase() + ' ' + data.ports[l.key].port), l.text, `${g.from}/${l.key}`)).join('')}</ul></section>`).join('')}`);
+  question.className = 'popup';
+}
 const ASK = {
   delete: d => [L('حذف ', 'Delete ') + `<bdi>${esc(person(d.id).name)}</bdi>${L('؟', '?')}`, L('اتصالش قطع می‌شه و لینکش دیگه کار نمی‌کنه. برنمی‌گرده.', 'They are disconnected and their link stops working. This cannot be undone.'), L('حذف کن', 'Delete'), () => act('people/delete', { id: d.id })],
   reset: d => [L('مصرف ', 'Reset the usage of ') + `<bdi>${esc(person(d.id).name)}</bdi>${L(' صفر بشه؟', '?')}`, L('حجمش از نو حساب می‌شه. روزهاش عوض نمی‌شه.', 'Their data starts from zero. The days stay as they are.'), L('صفر کن', 'Reset'), () => act('people/edit', { id: d.id, reset: 1 })],
@@ -287,8 +302,7 @@ const SCREENS = {
         : `<div class="left"><strong>${L('نامحدود', 'Unlimited')}</strong></div><span class="small">${L('مصرف: ', 'Used: ')}${size(p.used)}</span>`;
       const time = left === null ? `<div class="left"><strong>${L('نامحدود', 'Unlimited')}</strong></div>` : `<div class="left"><strong class="${left <= 3 ? 'bad' : ''}">${n(left)}${L(' روز', left === 1 ? ' day' : ' days')}</strong></div><span class="small">${p.wait ? L('از اولین اتصال', 'from the first connection') : L('تا ', 'until ') + DATE.format(new Date(p.expires * 1000))}</span>`;
       const qr = (id, label) => tool('qr', L('کد QR', 'QR code'), `data-act="qr" data-id="${id}" data-label="${esc(label)}" aria-haspopup="dialog"`);
-      const first = p.groups[0] && p.groups[0].links[0]; // without a subscription, the QR button shows the first config
-      const buttons = `<button class="btn" data-act="copy" data-text="${esc(page)}"${p.on ? '' : ' disabled'}>${icon('link')}${L('کپی لینک کاربر', 'Copy user link')}</button>${!p.on ? '' : sub ? qr(`${p.id}/sub/sub`, p.name) : first ? qr(`${p.id}/${p.groups[0].from}/${first.key}`, `${p.name}, ${NAME[first.key]}`) : ''}${tool('trash', L('حذف', 'Delete'), `data-act="ask" data-what="delete" data-id="${p.id}" aria-haspopup="dialog"`)}${tool('details', `${L('جزئیات', 'Details')} ${esc(p.name)}`, `data-act="details" data-id="${p.id}" aria-haspopup="dialog"`)}`;
+      const buttons = `<button class="btn" data-act="links" data-id="${p.id}" aria-haspopup="dialog"${p.on ? '' : ' disabled'}>${icon('link')}${L('لینک‌ها', 'Links')}</button>${p.on ? tool('copy', L('کپی لینک صفحهٔ کاربر', 'Copy the link of the user page'), `data-act="copy" data-text="${esc(page)}"`) : ''}${tool('trash', L('حذف', 'Delete'), `data-act="ask" data-what="delete" data-id="${p.id}" aria-haspopup="dialog"`)}${tool('details', `${L('جزئیات', 'Details')} ${esc(p.name)}`, `data-act="details" data-id="${p.id}" aria-haspopup="dialog"`)}`;
       const row = `<tr class="user${p.on ? '' : ' off'}"><th scope="row"><div class="who">${avatar(p, u.online)}<div class="stack"><h3><bdi>${esc(p.name)}</bdi></h3><span class="small">${state}</span></div></div></th>
         <td class="num" data-label="${L('حجم', 'Data')}">${volume}</td><td class="num" data-label="${L('زمان', 'Time')}">${time}</td>
         <td class="user-on"><button class="switch" role="switch" aria-checked="${p.on}" aria-label="${L('فعال بودن ', 'Enable ')}${esc(p.name)}" data-act="toggle" data-id="${p.id}"></button></td><td class="user-do"><div class="actions">${buttons}</div></td></tr>`;
@@ -451,6 +465,14 @@ const onAct = async e => {
   const d = b.dataset, done = L('انجام شد', 'Done');
   switch (d.act) {
     case 'copy': return copyText(d.text);
+    case 'links': return askLinks(person(d.id));
+    case 'qr-here': {
+      const line = b.closest('.line'), open = line.querySelector('.qr');
+      question.querySelectorAll('.qr').forEach(x => x.remove()); // one code at a time, so a camera reads the right one
+      question.querySelectorAll('[data-act="qr-here"]').forEach(x => x.setAttribute('aria-expanded', x === b && !open));
+      if (!open) line.insertAdjacentHTML('beforeend', `<img class="qr" alt="${L('کد QR', 'QR code')}" src="${esc(d.src)}">`);
+      return;
+    }
     case 'retry': return refresh();
     case 'test': return testAll();
     case 'use': return act('tunnel/use', { server: 'iran', path: d.path }, b, done);
@@ -483,6 +505,7 @@ const onAct = async e => {
 };
 view.addEventListener('click', onAct);
 popup.addEventListener('click', onAct);
+question.addEventListener('click', onAct);
 document.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target, body = Object.fromEntries(new FormData(f));
