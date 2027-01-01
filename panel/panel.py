@@ -1229,9 +1229,12 @@ def follow_address():
     before = state.get("address")
     if before == found and not state.get("moving"):
         return
+    # the first look only takes note, as --public-ip may name an address that is not visible from here,
+    # unless the domain says that the server moved before this version was installed
+    known = before or (found != state["host"] and state["domain"] and not state["cdn"]
+                       and lookup(state["domain"]) | public_dns(state["domain"]) == {found})
     with lock:
-        # the first look only takes note: --public-ip may name an address that is not visible from here
-        if (before or state["host"] in local_addresses()) and found != state["host"]:
+        if known and found != state["host"]:
             sys.stderr.write(f"this server moved from {state['host']} to {found}\n")
             state["host"], state["address"], state["moving"] = found, found, True
             save()
