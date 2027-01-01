@@ -12,7 +12,7 @@ VERSION="0.5.0"
 XRAY_VERSION="v26.12.22"
 SHA_AMD64="70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e"
 SHA_ARM64="8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6"
-REPO="Alirewa/Alirewa-VPN"
+REPO="Alirewa/Alirewa-VPN-Panel"
 
 APP=/opt/alirewa-tunnel
 ETC=/etc/alirewa-tunnel

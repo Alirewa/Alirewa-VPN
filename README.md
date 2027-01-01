@@ -11,7 +11,7 @@ Works with one server, two servers, or more.
 
 [English](README.md) · [فارسی](README.fa.md)
 
-[![test](https://github.com/Alirewa/Alirewa-VPN/actions/workflows/test.yml/badge.svg)](https://github.com/Alirewa/Alirewa-VPN/actions/workflows/test.yml)
+[![test](https://github.com/Alirewa/Alirewa-VPN-Panel/actions/workflows/test.yml/badge.svg)](https://github.com/Alirewa/Alirewa-VPN-Panel/actions/workflows/test.yml)
 ![stable](https://img.shields.io/badge/stable-0.5.0-0e7c7b)
 ![Ubuntu 24](https://img.shields.io/badge/Ubuntu-24-0e7c7b)
 [![MIT license](https://img.shields.io/badge/license-MIT-0e7c7b)](LICENSE)
@@ -116,7 +116,7 @@ Do this in your provider's firewall:
 Always start abroad. Connect with SSH and run these two lines:
 
 ```bash
-curl -LO https://github.com/Alirewa/Alirewa-VPN/raw/main/install.sh
+curl -LO https://github.com/Alirewa/Alirewa-VPN-Panel/raw/main/install.sh
 bash install.sh
 ```
 
@@ -127,7 +127,7 @@ Chose the direct way? You are done. Skip the next step. You can turn the tunnel 
 ### Step 4: install the Iran server
 
 ```bash
-curl -LO https://github.com/Alirewa/Alirewa-VPN/raw/main/install.sh
+curl -LO https://github.com/Alirewa/Alirewa-VPN-Panel/raw/main/install.sh
 bash install.sh
 ```
 
@@ -299,11 +299,11 @@ No. No tunnel can, because nothing leaves the country. The Iran panel itself sta
 ## Related projects
 
 - **[V2ray-Configs](https://github.com/Alirewa/V2ray-Configs)**: no server of your own? A free subscription link with configs collected every 15 minutes.
-- **Dedicated apps** for Windows, Android and Linux are next, in a repo of their own.
+- **[Alirewa VPN Client](https://github.com/Alirewa/Alirewa-VPN-Client)**: the app for this panel, in the making. Android and Windows first.
 
 ## Contributing
 
-Found a bug or missing something? [Open an issue](https://github.com/Alirewa/Alirewa-VPN/issues). Please remove your IPs, domains and tokens first. If the project helps you, a star helps others find it.
+Found a bug or missing something? [Open an issue](https://github.com/Alirewa/Alirewa-VPN-Panel/issues). Please remove your IPs, domains and tokens first. If the project helps you, a star helps others find it.
 
 ## Developer
 

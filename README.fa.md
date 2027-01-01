@@ -11,7 +11,7 @@
 
 [English](README.md) · [فارسی](README.fa.md)
 
-[![test](https://github.com/Alirewa/Alirewa-VPN/actions/workflows/test.yml/badge.svg)](https://github.com/Alirewa/Alirewa-VPN/actions/workflows/test.yml)
+[![test](https://github.com/Alirewa/Alirewa-VPN-Panel/actions/workflows/test.yml/badge.svg)](https://github.com/Alirewa/Alirewa-VPN-Panel/actions/workflows/test.yml)
 ![stable](https://img.shields.io/badge/stable-0.5.0-0e7c7b)
 ![Ubuntu 24](https://img.shields.io/badge/Ubuntu-24-0e7c7b)
 [![MIT license](https://img.shields.io/badge/license-MIT-0e7c7b)](LICENSE)
@@ -115,7 +115,7 @@
 </div>
 
 ```bash
-curl -LO https://github.com/Alirewa/Alirewa-VPN/raw/main/install.sh
+curl -LO https://github.com/Alirewa/Alirewa-VPN-Panel/raw/main/install.sh
 bash install.sh
 ```
 
@@ -130,7 +130,7 @@ bash install.sh
 </div>
 
 ```bash
-curl -LO https://github.com/Alirewa/Alirewa-VPN/raw/main/install.sh
+curl -LO https://github.com/Alirewa/Alirewa-VPN-Panel/raw/main/install.sh
 bash install.sh
 ```
 
@@ -309,11 +309,11 @@ bash alirewa/install.sh
 ## پروژه‌های مرتبط
 
 - **[V2ray-Configs](https://github.com/Alirewa/V2ray-Configs):** سرور نداری؟ یه لینک اشتراک رایگان که کانفیگ‌هاش هر ۱۵ دقیقه جمع می‌شن.
-- **برنامه‌های اختصاصی** ویندوز، اندروید و لینوکس قدم بعدیه، توی یه ریپوی جدا.
+- **[Alirewa VPN Client](https://github.com/Alirewa/Alirewa-VPN-Client):** برنامهٔ اختصاصی همین پنل، در حال ساخت. اول اندروید و ویندوز.
 
 ## همکاری
 
-مشکلی دیدی یا چیزی کم بود؟ [یه Issue باز کن](https://github.com/Alirewa/Alirewa-VPN/issues). قبلش آی‌پی، دامنه و توکن رو پاک کن. اگه به دردت خورد، با ستاره دادن کمک می‌کنی بقیه هم پیداش کنن.
+مشکلی دیدی یا چیزی کم بود؟ [یه Issue باز کن](https://github.com/Alirewa/Alirewa-VPN-Panel/issues). قبلش آی‌پی، دامنه و توکن رو پاک کن. اگه به دردت خورد، با ستاره دادن کمک می‌کنی بقیه هم پیداش کنن.
 
 ## توسعه‌دهنده
 
