@@ -1170,10 +1170,12 @@ cmd_server_ip() { # name ip [ip6] ; the panel calls this when a foreign server m
   local port
   [[ ${1:-} =~ ^[a-zA-Z0-9]+$ && -f $ETC/servers/$1.json ]] || die "No such server: ${1:-}"
   valid_ip "${2:-}" || die "Use: Alirewa server-ip NAME IP"
+  : >"$ETC/moving-$1"  # stays if this is cut off half way, and the panel then does it again
   port=$(py server-ip "$@")
   [[ $port == 0 ]] || open_port "$port/tcp" "$2"
   [[ $port == 0 || ${3:-none} == none ]] || open_port "$port/tcp" "$3"
   apply_config
+  rm -f "$ETC/moving-$1"
   ok "$1 is now at $2"
 }
 
@@ -1191,7 +1193,7 @@ cmd_remove() {
   local f="$ETC/servers/${1:-}.json"
   [[ -n ${1:-} && $1 =~ ^[a-zA-Z0-9]+$ && -f $f ]] || die "No such server: ${1:-}"
   [[ $(cat $ETC/mode 2>/dev/null) != t-$1-* ]] || echo auto >$ETC/mode
-  rm -f "$f"
+  rm -f "$f" "$ETC/moving-$1"
   apply_config
   ok "Removed $1"
 }

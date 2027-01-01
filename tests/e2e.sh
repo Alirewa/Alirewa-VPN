@@ -213,6 +213,14 @@ newip foreign 10.9.1.3 $F
 check "moving back works too" slow on_iran $F
 newip iran 10.9.2.3 $I
 check "the tunnel is up after both moves" slow net
+# the address is saved, but the panel was stopped before the tunnel got it
+in_m iran systemctl stop alirewa-panel
+in_m iran bash -c "sed -i 's/\"$F\"/\"10.9.1.99\"/g' /etc/alirewa-tunnel/config.json; touch /etc/alirewa-tunnel/moving-main; systemctl restart alirewa-tunnel"
+check "a cut off move leaves the old address" in_m iran grep -q '"10.9.1.99"' /etc/alirewa-tunnel/config.json
+in_m iran systemctl start alirewa-panel
+moved_on() { in_m iran bash -c '! grep -q 10.9.1.99 /etc/alirewa-tunnel/config.json && [ ! -e /etc/alirewa-tunnel/moving-main ]'; }
+check "the panel finishes the move" slow moved_on
+check "the internet works after it" soon net
 fi
 
 if [[ $PART == panel || $PART == all ]]; then

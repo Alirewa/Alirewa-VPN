@@ -1526,7 +1526,8 @@ def follow_server(s):
         # an address it already left is an old DNS answer
         new = {a for a in lookup(e["domain"]) | public_dns(e["domain"], direct=True) if ":" not in a} - {ip, *s.get("was", [])}
         ip = new.pop() if len(new) == 1 else ip
-    if (ip, ip6) != (s["ip"], s.get("ip6", "")):
+    # the file is left behind by a move that was cut off: the address is saved, but the tunnel does not use it yet
+    if (ip, ip6) != (s["ip"], s.get("ip6", "")) or os.path.exists(f"{ETC}/moving-{name}"):
         sys.stderr.write(f"{name} moved from {s['ip']} to {ip}\n")
         cli("server-ip", name, str(ipaddress.ip_address(ip)), str(ipaddress.IPv6Address(ip6)) if ip6 else "none")
         probe()
