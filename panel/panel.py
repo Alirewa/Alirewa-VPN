@@ -2229,7 +2229,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.session():
                     return self.json(401, {"error": "login"})
                 if name == "api/logs":
-                    return self.json(200, {"text": run(["journalctl", "-u", "alirewa-*", "-u", "caddy", "-n", "150", "--no-pager", "-o", "short-iso"])[1]})
+                    lines = []
+                    for unit, n in (("alirewa-*", 110), ("caddy", 40)):  # apart, or Caddy crowds out the rest
+                        lines += run(["journalctl", "-q", "-u", unit, "-n", str(n), "--no-pager", "-o", "short-iso"])[1].splitlines()
+                    return self.json(200, {"text": "\n".join(sorted(lines, key=lambda x: x[:25]))})
                 with lock:
                     data = backup()
                 return self.reply(200, data, "application/gzip", [("Content-Disposition",
