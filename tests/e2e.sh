@@ -190,7 +190,7 @@ newip() { # machine old new ; like a provider that replaces the address while th
   nsenter -t "$p" -n sh -c "ip addr del $2/24 dev host0; ip addr add $3/24 dev host0; ip route replace default via ${3%.*}.1"
   in_m "$1" systemctl start alirewa-panel
 }
-on_iran() { in_m iran cat /etc/alirewa-tunnel/servers/main.json | grep -q "\"ip\": \"$1\""; }
+on_iran() { in_m iran grep -q "\"ip\": \"$1\"" /etc/alirewa-tunnel/servers/main.json; }
 newip foreign $F 10.9.1.3
 check "iran finds the new foreign address" slow on_iran 10.9.1.3
 check "the tunnel uses it" slow path_state reality OK
