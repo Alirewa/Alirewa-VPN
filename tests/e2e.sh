@@ -7,7 +7,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 F=10.9.1.2
 I=10.9.2.2
 fails=0
-PART=${1:-all} # failover | ops | panel | all
+PART=${1:-all} # failover | plan | ops | panel | limits | all
 
 in_m() { # machine cmd...
   local p; p=$(machinectl show "$1" -p Leader --value); shift
@@ -154,6 +154,9 @@ check "reality over IPv6" path_state reality6 OK
 check "hysteria over IPv6" path_state hysteria6 OK
 heal
 
+fi
+
+if [[ $PART == plan || $PART == all ]]; then
 echo "--- plan B"
 in_m foreign $AT reset boss $PW >/dev/null
 api foreign login boss $PW >/dev/null
@@ -264,7 +267,17 @@ ID=$(api iran state | python3 -c "import json,sys; print([p['id'] for p in json.
 check "delete a person on foreign" api foreign people/delete "{\"id\":\"$ID\"}"
 check "gone on iran too" soon not curl -kfsS "$PAGE"
 
+fi
+
+if [[ $PART == limits || $PART == all ]]; then
 echo "--- volume and days"
+if [[ $PART == limits ]]; then
+  in_m foreign $AT reset boss $PW >/dev/null
+  api foreign login boss $PW >/dev/null
+  for _ in $(seq 12); do sleep 3; api iran login boss $PW >/dev/null 2>&1 && break; done
+  api foreign people/add '{"name":"بابا"}' >/dev/null
+  check "the panels are linked" slow api_is iran "'بابا' in names and S['main']['online']"
+fi
 BID=$(api iran state | python3 -c "import json,sys; print([p['id'] for p in json.load(sys.stdin)['people'] if p['name']=='بابا'][0])")
 cat >/srv/iran/root/client.py <<'PY'
 import json, sys
@@ -357,6 +370,9 @@ kill "$(cat /tmp/phone1.pid)"
 check "a place gets free when the first phone leaves" patient rings 3
 kill "$(cat /tmp/phone2.pid)" "$(cat /tmp/phone3.pid)"
 
+fi
+
+if [[ $PART == panel || $PART == all ]]; then
 echo "--- tunnel cut: each panel keeps working alone"
 cut -i ve-iran -o ve-foreign; cut -i ve-foreign -o ve-iran
 check "iran panel answers during the cut" api iran people/add '{"name":"Sara"}'
@@ -423,7 +439,7 @@ check "start" in_m iran $AT start
 check "update keeps people" in_m iran bash /root/alirewa/install.sh
 sleep 3
 check "login again" api iran login boss $PW
-check "people are still there" api_is iran "'Sara' in names and 'Baba' in names"
+check "people are still there" api_is iran "'Sara' in names and 'Reza' in names"
 check "restore a backup" in_m iran bash -c 'Alirewa restore /root/alirewa-backup-*.tar.gz'
 sleep 2; api iran login boss $PW >/dev/null
 
