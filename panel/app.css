@@ -53,6 +53,8 @@ svg { flex: none; }
 .prefs { display: flex; padding: 4px; gap: 4px; border: 1px solid var(--line); border-radius: var(--r-card); }
 .tools .prefs button { flex: 1; min-height: 36px; justify-content: center; }
 .tools .prefs button:only-child, .tools .prefs button + button { flex: 0 0 48px; padding: 0; }
+.prefs button + button { position: relative; }
+.prefs button + button::before { content: ""; position: absolute; inset-block: 8px; inset-inline-start: -3px; width: 1px; background: color-mix(in srgb, var(--ink) 22%, transparent); }
 .tools button.bad { color: var(--bad); }
 .nav a:hover, .tools button:hover { background: var(--raised); color: var(--ink); }
 .nav a[aria-current] { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
