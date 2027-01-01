@@ -27,7 +27,8 @@ setup() {
   # apt-get download cache is fast on the runner; one base tree is copied twice
   debootstrap --variant=minbase --components=main,universe --include=caddy,qrencode,systemd,systemd-sysv,dbus,iproute2,curl,ca-certificates,unzip,openssl,python3,procps,kmod \
     noble /srv/base http://archive.ubuntu.com/ubuntu >/tmp/deb.log 2>&1 || { tail /tmp/deb.log; exit 1; }
-  sysctl -qw net.ipv4.ip_forward=1
+  sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1
+  ip6tables -P FORWARD ACCEPT
   # the addresses are set by hand below; networkd on either side must not touch them
   mkdir -p /run/systemd/network
   printf '[Match]\nName=ve-*\n[Link]\nUnmanaged=yes\n' >/run/systemd/network/00-test.network
@@ -135,6 +136,20 @@ sleep 20
 check "all cut: no traffic (no leak)" not net
 heal
 check "healed: auto recovers" recovers
+echo "--- IPv4 blocked, IPv6 open"
+i=1
+for m in foreign iran; do # public looking addresses that exist only between the two machines
+  ip -6 addr add "2a0f:ff00:$i::1/64" dev "ve-$m" nodad
+  nsenter -t "$(machinectl show $m -p Leader --value)" -n sh -c \
+    "ip -6 addr add 2a0f:ff00:$i::2/64 dev host0 nodad; ip -6 route add default via 2a0f:ff00:$i::1"
+  i=$((i + 1))
+done
+check "the token brings the IPv6 address" in_m iran $AT add "$(in_m foreign $AT token)"
+cut -i ve-iran -o ve-foreign; cut -i ve-foreign -o ve-iran
+check "auto moves to IPv6" recovers
+check "reality over IPv6" path_state reality6 OK
+check "hysteria over IPv6" path_state hysteria6 OK
+heal
 fi
 
 if [[ $PART == panel || $PART == all ]]; then
@@ -225,7 +240,7 @@ check "used up: cut off on iran" slow user_is iran False
 check "used up: cut off on foreign too" slow user_is foreign False
 slow not use_it >/dev/null || true
 check "the connection really stops" not use_it
-check "reset the usage" api foreign people/edit "{\"id\":\"$BID\",\"reset\":1}"
+check "reset the usage" api foreign people/edit "{\"id\":\"$BID\",\"gb\":\"1\",\"reset\":1}"
 check "active again on iran" slow user_is iran True
 check "no limit again" api iran people/edit "{\"id\":\"$BID\",\"gb\":\"\",\"days\":\"\"}"
 check "user connects again" slow use_it
@@ -301,7 +316,7 @@ for _ in $(seq 40); do both >/dev/null 2>&1 && break; sleep 2; done
 check "lists merged" both
 
 echo "--- sites, domain, command"
-check "domain with wrong DNS refused" not api iran domain '{"domain":"example.com"}'
+check "domain with wrong DNS refused" not api iran domain '{"domain":"debian.org"}'
 check "site on a domain is proxied" in_m iran bash -c '
   echo "10.9.2.2 site.test" >>/etc/hosts; mkdir -p /tmp/w; echo hello-site >/tmp/w/index.html
   systemd-run -q --unit=site -p WorkingDirectory=/tmp/w python3 -m http.server 3001 --bind 127.0.0.1; sleep 1

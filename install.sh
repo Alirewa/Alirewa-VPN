@@ -245,7 +245,7 @@ check_web_ports() {
 # Everything that touches JSON lives here. Secrets go through files, not argv.
 py() {
   ETC="$ETC" SOCKS_PORT="$SOCKS_PORT" python3 -I - "$@" <<'PY'
-import base64, glob, json, os, sys
+import base64, glob, ipaddress, json, os, socket, sys
 ETC = os.environ["ETC"]
 SOCKS = int(os.environ["SOCKS_PORT"])
 METHODS = ["reality", "xhttp", "hysteria", "reverse"]
@@ -342,11 +342,32 @@ def foreign(s):
         cfg["outbounds"].pop()  # no Iran server yet, so nothing to dial
     return cfg
 
+def ipv6(to="2606:4700:4700::1111"):
+    """The public IPv6 address this machine would use, or nothing. Sends no packet."""
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as c:
+            c.connect((to, 443))
+            a = c.getsockname()[0]
+        return a if ipaddress.ip_address(a).is_global else ""
+    except OSError:
+        return ""
+
+# A blocked IPv4 address often still works over IPv6, so the same paths exist a second time
+# when both servers have it. "v6" is decided when the config is built.
 def methods(s):
-    return [m for m in METHODS if m != "reverse" or not s.get("no_reverse")]
+    six = [m + "6" for m in METHODS if m != "reverse"] if s.get("v6") else []
+    return [m for m in METHODS if m != "reverse" or not s.get("no_reverse")] + six
 
 def client_outbounds(s):
-    n, addr = s["name"], s["ip"]
+    out = family(s, s["ip"])
+    if s.get("v6"):
+        for o in family(s, s["ip6"]):
+            o["tag"] += "6"
+            out.append(o)
+    return out
+
+def family(s, addr):
+    n = s["name"]
     return [
         {"tag": f"t-{n}-reality", "protocol": "vless",
          "settings": {"address": addr, "port": s["p_reality"], "id": s["uuid"],
@@ -369,6 +390,11 @@ def servers():
 
 def iran():
     srv = servers()
+    for s in srv:
+        six = bool(s.get("ip6") and ipv6(s["ip6"]))
+        if six != bool(s.get("v6")):
+            s["v6"] = six
+            save(f"{ETC}/servers/{s['name']}.json", s)
     try:
         with open(ETC + "/mode") as f:
             mode = f.read().strip() or "auto"
@@ -424,7 +450,7 @@ TOKEN_KEYS = ["name", "ip", "sni", "uuid", "pub", "sid", "path", "hyauth", "cert
 
 def token():
     s = load(ETC + "/server.json")
-    raw = json.dumps({k: s[k] for k in TOKEN_KEYS}, separators=(",", ":")).encode()
+    raw = json.dumps({**{k: s[k] for k in TOKEN_KEYS}, "ip6": ipv6()}, separators=(",", ":")).encode()
     print("AT1." + base64.urlsafe_b64encode(raw).decode().rstrip("="))
 
 def add(path):
@@ -435,7 +461,9 @@ def add(path):
     b = t[4:]
     try:
         s = json.loads(base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)))
-        s = {k: s[k] for k in TOKEN_KEYS}
+        s = {**{k: s[k] for k in TOKEN_KEYS}, "ip6": str(s.get("ip6") or "")}
+        if s["ip6"]:
+            ipaddress.IPv6Address(s["ip6"])
     except Exception:
         sys.exit("The token is incomplete. Copy the whole line again.")
     if not s["name"].isalnum() or not s["name"].isascii():
@@ -454,7 +482,7 @@ def paths():
     i = 0
     for s in servers():
         for m in methods(s):
-            print(f"t-{s['name']}-{m}", SOCKS + 101 + i, s["ip"])
+            print(f"t-{s['name']}-{m}", SOCKS + 101 + i, s["ip6"] if m.endswith("6") else s["ip"])
             i += 1
 
 cmd = sys.argv[1]
