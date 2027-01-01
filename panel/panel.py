@@ -38,15 +38,17 @@ CLI = "/usr/local/bin/Alirewa"
 CADDYFILE = "/etc/caddy/Caddyfile"
 SITES = os.environ.get("ALIREWA_SITES", "/var/lib/alirewa-sites")  # files of the sites uploaded in the panel
 RESTORE = "/var/lib/alirewa-restore.tar.gz"
-SOCKS, PANEL, WS, API = 2080, 2095, 2094, 2093  # loopback only
+SOCKS, PANEL, WS, API, XHTTP = 2080, 2095, 2094, 2093, 2092  # loopback only
+BAD = APP + "/security.dat"  # bad addresses, from github.com/Chocolate4U/Iran-v2ray-rules
 SS_METHOD = "2022-blake3-aes-128-gcm"
 WG_NET = "10.66.0."
 SNI = {
     "iran": ["www.digikala.com", "www.aparat.com", "www.varzesh3.com", "divar.ir", "snapp.ir"],
     "foreign": ["www.samsung.com", "www.nvidia.com", "www.oracle.com", "www.microsoft.com"],
 }
-PROTOCOLS = {"reality": (2053, "tcp"), "ws": (2096, "tcp"), "hysteria": (2055, "udp"),
+PROTOCOLS = {"reality": (2053, "tcp"), "xhttp": (2096, "tcp"), "ws": (2096, "tcp"), "hysteria": (2055, "udp"),
              "wireguard": (51820, "udp"), "shadowsocks": (2054, "tcp+udp")}
+WEB_KEYS = ("ws", "xhttp")  # behind the web server, so they need a domain and work through a CDN
 DOMAIN_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$")
 
 USER_RE = re.compile(r"[A-Za-z0-9_.-]{3,32}")
@@ -116,8 +118,10 @@ def load():
             p.setdefault(k, v)
         if p["quota"] % 10 ** 7 == 0 and p["quota"] % GB:  # versions before 0.5.0 counted 1000 MB for a GB, and apps showed 10 as 9.3
             p["quota"] = round(p["quota"] / 10 ** 9 * GB)
+    state["protocols"] = {**{k: True for k in PROTOCOLS}, **state["protocols"]}  # protocols that are new since then
     state.setdefault("label", {"text": "{user}", "at": 0})
     state.setdefault("route", {"mode": "both", "at": 0})
+    state.setdefault("guard", {"bad": False, "ads": False, "at": 0})
 
 
 def hash_password(pw, salt=None):
@@ -167,7 +171,7 @@ def init(role, host, sni=""):
                  password={**hash_password(password), "user": "admin",
                                                   # a linked Iran server takes over the login of the foreign one
                                                   "at": 0 if role == "iran" and tunnel_servers() else now_ms()}, domain="", cdn=False, clean="",
-                 sites=[], people=[], testers=[], gone={}, remotes={}, label={"text": "{user}", "at": 0}, route={"mode": "both", "at": 0},
+                 sites=[], people=[], testers=[], gone={}, remotes={}, label={"text": "{user}", "at": 0}, route={"mode": "both", "at": 0}, guard={"bad": False, "ads": False, "at": 0},
                  exit="tunnel" if role == "iran" and tunnel_servers() else "direct")
     rp, rk = xray_keys("x25519")
     wp, wk = xray_keys("wg")
@@ -304,7 +308,7 @@ def person(pid):
 def enabled(proto):
     if not state["protocols"].get(proto):
         return False
-    if proto == "ws":
+    if proto in WEB_KEYS:
         return bool(state["domain"])
     if proto == "reality":
         return bool(state["keys"]["sni"])
@@ -322,8 +326,17 @@ def entry():
             "country": country(), "ip6": my_ipv6(), "wg_n": {p["id"]: p["wg_n"] for p in state["people"] + state["testers"]}}
 
 
-def links(p, e=None, label=""):
-    """(protocol, text) pairs. Every text is a link an app can import, or a WireGuard file."""
+def web_path(e, key):
+    return e["ws_path"] + ("-x" if key == "xhttp" else "")
+
+
+def clean_ips(e):
+    """Where the configs behind the web server connect: the clean Cloudflare addresses, or just the domain."""
+    return e["clean"].split(",") if e["clean"] else [e["domain"]]
+
+
+def links(p, e=None, label="", every=False):
+    """(protocol, text) pairs; every: one config behind the web server for each clean address, not only the fastest. Every text is a link an app can import, or a WireGuard file."""
     e = e or entry()
     host = e["host"] if e["cdn"] or not e["domain"] else e["domain"]  # a CDN carries WebSocket only
     addr = f"[{host}]" if ":" in host else host
@@ -336,10 +349,14 @@ def links(p, e=None, label=""):
         out.append(("reality", f"vless://{p['uuid']}@{addr}:{PROTOCOLS['reality'][0]}?encryption=none"
                     f"&flow=xtls-rprx-vision&type=tcp&security=reality&sni={e['sni']}&fp=chrome"
                     f"&pbk={e['pbk']}&sid={e['sid']}#{tag('Reality')}"))
-    if "ws" in e["on"]:
+    for key, name, kind in (("xhttp", "XHTTP", "xhttp&mode=auto"), ("ws", "WebSocket", "ws")):
         d = e["domain"]
-        out.append(("ws", f"vless://{p['uuid']}@{e['clean'] or d}:{e['port']}?encryption=none&type=ws&security=tls"
-                    f"&sni={d}&fp=chrome&host={d}&path={quote(e['ws_path'], safe='')}#{tag('WebSocket')}"))
+        if key not in e["on"]:
+            continue
+        for i, at in enumerate(clean_ips(e) if every else clean_ips(e)[:1]):
+            at = f"[{at}]" if ":" in at else at
+            out.append((key, f"vless://{p['uuid']}@{at}:{e['port']}?encryption=none&type={kind}&security=tls"
+                        f"&sni={d}&fp=chrome&host={d}&path={quote(web_path(e, key), safe='')}#{tag(name + (f' {i + 1}' if i else ''))}"))
     if "hysteria" in e["on"]:
         out.append(("hysteria", f"hysteria2://{p['uuid']}@{addr}:{PROTOCOLS['hysteria'][0]}/"
                     f"?sni=alirewa.local&insecure=1&pinSHA256={e['cert']}#{tag('Hysteria2')}"))
@@ -369,10 +386,10 @@ def entries():
     return sorted({**state["remotes"], my_id(): entry()}.items(), key=lambda x: (x[0] != "iran", x[0]))
 
 
-def all_links(p, chosen=False):
+def all_links(p, chosen=False, every=False):
     """[(server id, [(protocol, text)])], of every server or only of the chosen route."""
     found = entries()
-    return [(key, links(p, e, "" if len(found) == 1 else place(key, found))) for key, e in (offered(found) if chosen else found)]
+    return [(key, links(p, e, "" if len(found) == 1 else place(key, found), every)) for key, e in (offered(found) if chosen else found)]
 
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "countries.json"), encoding="utf-8") as _f:
@@ -435,6 +452,12 @@ def users_config():
             streamSettings={"network": "ws", "wsSettings": {"path": k["ws_path"]},
                             # Caddy, the only one who can reach this port, sends the real address
                             "sockopt": {"trustedXForwardedFor": ["X-Forwarded-For"]}})
+    if people and enabled("xhttp"):
+        add("xhttp", listen="127.0.0.1", port=XHTTP, protocol="vless",
+            settings={"decryption": "none", "users": [
+                {"id": p["uuid"], "email": p["id"]} for p in people]},
+            streamSettings={"network": "xhttp", "xhttpSettings": {"path": web_path(k, "xhttp")},
+                            "sockopt": {"trustedXForwardedFor": ["X-Forwarded-For"]}})
     if people and enabled("hysteria"):
         add("hysteria", port=PROTOCOLS["hysteria"][0], protocol="hysteria",
             settings={"version": 2, "users": [{"auth": p["uuid"], "email": p["id"]} for p in people]},
@@ -480,14 +503,23 @@ def routing():
         *({"user": [pid], "sourceIP": nets, "outboundTag": "block"} for pid, nets in sorted(extra_devices().items())),
         {"ip": ["geoip:private"], "outboundTag": "block"},
         {"domain": ["domain:alirewa.internal"], "outboundTag": "block"},
-        {"port": "25", "outboundTag": "block"}]}
+        {"port": "25", "outboundTag": "block"},
+        *([{"domain": blocked(), "outboundTag": "block"}] if blocked() else [])]}
+
+
+def blocked():
+    """What nobody gets to open: lists of ads, and of malware, phishing and hidden miners."""
+    return (["geosite:category-ads-all"] if state["guard"]["ads"] else []) + (
+        [f"ext:security.dat:{x}" for x in ("malware", "phishing", "cryptominers")] if state["guard"]["bad"] and os.path.exists(BAD) else [])
 
 
 def caddy_config():
     port, up = state["port"], f"127.0.0.1:{PANEL}"
     source = "{header.CF-Connecting-IP}" if state["cdn"] else "{remote_host}"
     body = ["\t@ws path " + state["keys"]["ws_path"], f"\treverse_proxy @ws 127.0.0.1:{WS} {{",
-            f"\t\theader_up X-Forwarded-For {source}", "\t}", f"\treverse_proxy {up}"]
+            f"\t\theader_up X-Forwarded-For {source}", "\t}",
+            "\t@xhttp path {0} {0}/*".format(web_path(state["keys"], "xhttp")), f"\treverse_proxy @xhttp h2c://127.0.0.1:{XHTTP} {{",
+            "\t\tflush_interval -1", f"\t\theader_up X-Forwarded-For {source}", "\t}", f"\treverse_proxy {up}"]
     host = state["host"]
     addr = f"[{host}]" if ":" in host else host
     out = ["# Written by the Alirewa panel. Manual changes are lost.",
@@ -840,7 +872,7 @@ def message(to=None):
         others = {k: {i: u["up"] + u["down"] for i, u in x["view"]["usage"].items()} for k, x in peers.items() if k != to}
         people = state["people"] + (state["testers"][:1] if state["role"] == "iran" else [])
         return {"people": [{k: p[k] for k in (*FIELDS, *NUMBERS, "on")} for p in people],
-                "gone": state["gone"], "password": state["password"], "label": state["label"], "route": state["route"], "entry": entry(), "view": view(),
+                "gone": state["gone"], "password": state["password"], "label": state["label"], "route": state["route"], "guard": state["guard"], "entry": entry(), "view": view(),
                 "others": others, "devices": all_devices(skip=to), "watch": time.time() - watched < 40}
 
 
@@ -873,6 +905,9 @@ def merge(msg, sender):
         if int(label["at"]) > state["label"]["at"] and "{user}" in str(label["text"]) and len(label["text"]) <= 60 and label["text"].isprintable():
             state["label"] = {"text": label["text"], "support": contact(label.get("support")), "at": int(label["at"])}
             save()
+        guard = msg.get("guard") or {"at": 0}
+        if int(guard["at"]) > state["guard"]["at"]:
+            state["guard"], changed = {"bad": bool(guard["bad"]), "ads": bool(guard["ads"]), "at": int(guard["at"])}, True
         route = msg.get("route") or {"mode": "", "at": 0}
         if route["mode"] in ROUTES and int(route["at"]) > state["route"]["at"]:
             state["route"], changed = {"mode": route["mode"], "at": int(route["at"])}, True
@@ -1039,14 +1074,14 @@ def client_outbound(proto, p, e, address):
                 "streamSettings": {"network": "raw", "security": "reality", "realitySettings": {
                     "serverName": e["sni"], "fingerprint": "chrome", "password": e["pbk"],
                     "shortId": e["sid"]}}}
-    if proto == "ws":
+    if proto in WEB_KEYS:
         if address != "127.0.0.1":
-            address = e["clean"] or e["domain"]
+            address = clean_ips(e)[0]
         return {"protocol": "vless", "settings": {"address": address, "port": e["port"], "id": p["uuid"],
                                                   "encryption": "none"},
-                "streamSettings": {"network": "ws", "security": "tls",
+                "streamSettings": {"network": proto, "security": "tls",
                                    "tlsSettings": {"serverName": e["domain"], "fingerprint": "chrome"},
-                                   "wsSettings": {"path": e["ws_path"], "host": e["domain"]}}}
+                                   proto + "Settings": {"path": web_path(e, proto), "host": e["domain"]}}}
     if proto == "hysteria":
         return {"protocol": "hysteria", "settings": {"version": 2, "address": address, "port": port},
                 "streamSettings": {"network": "hysteria", "security": "tls",
@@ -1156,7 +1191,7 @@ def monitor():
         for job, every, first in ((follow_address, 1, 0), (collect_stats, 1, 0), (count_traffic, 2, 0), (save_visits, 2, 1), (enforce, 1, 0),
                                   (check_cert, 2, 0), (probe, 2, 0), (follow_servers, 1, 0), (check_dns, 4, 1),
                                   (keep_relays, 1, 0), (self_test, 720, 2),
-                                  (fetch_apps, 20, 1), (find_country, 20, 0)):
+                                  (fetch_apps, 20, 1), (fetch_bad, 20, 2), (find_country, 20, 0)):
             if n % every == first:
                 try:
                     if job() and job is collect_stats:
@@ -1346,6 +1381,18 @@ def act_people_log(b):
     p["log"], p["at"] = int(not p["log"]), now_ms()
     commit()
     share()
+
+
+def act_bot_create(b):
+    """Make or change the Telegram bot. The token is kept only here and is never sent back."""
+    if state["role"] != "foreign":
+        raise Fail("تلگرام توی ایران فیلتره. ربات باید روی سرور خارج باشه.", "Telegram is filtered in Iran. The bot belongs on a foreign server.")
+    bot.setup(str(b.get("token", "")), str(b.get("admins", "")))
+
+
+def act_bot_remove(b):
+    if bot:
+        bot.off()
 
 
 def act_bot_set(b):
@@ -1642,7 +1689,7 @@ def overview():
         s["place"] = COUNTRIES.get(s["country"])
     servers.sort(key=lambda s: (s["role"] != "iran", s["id"]))
     found = all_devices()
-    return {"me": my_id(), "age": round(time.time() - STARTED), "user": state["password"]["user"], "route": state["route"]["mode"], "label": state["label"]["text"], "support": state["label"].get("support", ""), "servers": servers, "ports": {k: {"port": p, "net": n} for k, (p, n) in PROTOCOLS.items()},
+    return {"me": my_id(), "age": round(time.time() - STARTED), "user": state["password"]["user"], "route": state["route"]["mode"], "guard": {k: state["guard"][k] for k in ("bad", "ads")}, "label": state["label"]["text"], "support": state["label"].get("support", ""), "servers": servers, "ports": {k: {"port": p, "net": n} for k, (p, n) in PROTOCOLS.items()},
             "apps": {k: [{"name": a["name"], "icon": a["icon"], **app_links(a)} for a in v] for k, v in APPS.items()},
             "people": [{"id": p["id"], "name": p["name"], "on": p["on"], "token": p["token"], "message": {x: invite(p, x) for x in INVITE}, "license": license_code(p),
                         "used": used(p), "quota": p["quota"], "expires": p["expires"], "active": allowed(p),
@@ -1757,7 +1804,7 @@ def act_label(b):
 
 
 def act_route(b):
-    """Plan B: move everyone between the Iran server and the direct way. Their links stay the same."""
+    """Move everyone between the Iran server and the direct way. Their links stay the same."""
     mode = b.get("mode")
     if mode not in ROUTES:
         raise Fail("این گزینه اینجا کاربرد نداره.", "Use both, iran or direct.")
@@ -1766,6 +1813,41 @@ def act_route(b):
     state["route"] = {"mode": mode, "at": now_ms()}
     commit()
     share()
+
+
+def act_guard(b):
+    """Block bad addresses or ads for everyone, on every server."""
+    key = b.get("key")
+    if key not in ("bad", "ads"):
+        raise Fail("این گزینه پیدا نشد.", "Unknown option.")
+    on = not state["guard"][key]
+    if key == "bad" and on and not os.path.exists(BAD) and not fetch_bad(True):
+        raise Fail("فهرست آدرس‌های آلوده دانلود نشد. چند دقیقه دیگه دوباره بزن.", "The list could not be downloaded. Try again in a few minutes.")
+    state["guard"] = {**state["guard"], key: on, "at": now_ms()}
+    commit()
+    share()
+
+
+def fetch_bad(now=False):
+    """The list of bad addresses, once a day while it is in use. A failed or damaged download keeps the old one."""
+    if not now and (not state["guard"]["bad"] or os.path.exists(BAD) and time.time() - os.path.getmtime(BAD) < 86400):
+        return False
+    url, new = "https://github.com/Chocolate4U/Iran-v2ray-rules/releases/latest/download/security.dat", BAD + ".new"
+    get = ["curl", "-fsSL", "-m", "60", *(["-x", f"socks5h://127.0.0.1:{SOCKS}"] if tunnel_servers() else ["--noproxy", "*"])]
+    code, want, _ = run([*get, url + ".sha256sum"], timeout=70)
+    if code or run([*get, "-o", new, url], timeout=70)[0]:
+        return False
+    with open(new, "rb") as f:
+        good = hashlib.sha256(f.read()).hexdigest() == want.split()[0]
+    if not good:
+        os.unlink(new)
+        return False
+    os.chmod(new, 0o644)
+    os.replace(new, BAD)
+    if not now:
+        with lock:
+            apply_users()
+    return True
 
 
 def act_people_delete(b):
@@ -1803,16 +1885,17 @@ def act_domain(b):
 
 
 def act_clean(b):
-    """A Cloudflare address that still opens in Iran. Only the WebSocket links use it."""
-    ip = str(b.get("clean", "")).strip()
+    """Cloudflare addresses that still open in Iran, up to five. Everyone gets one WebSocket config for each."""
+    ips = list(dict.fromkeys(re.split(r"[\s,،]+", str(b.get("clean", "")).strip())))[:5] if str(b.get("clean", "")).strip() else []
     try:
-        if ip and ipaddress.ip_address(ip).version == 4 and not any(ipaddress.ip_address(ip) in n for n in CLOUDFLARE):
-            raise ValueError
+        for ip in map(ipaddress.ip_address, ips):
+            if ip.version == 4 and not any(ip in n for n in CLOUDFLARE):
+                raise ValueError
     except ValueError:
-        raise Fail("این آی‌پی مال کلودفلر نیست.", "Not a Cloudflare IP.")
+        raise Fail("یکی از این آی‌پی‌ها مال کلودفلر نیست.", "Not a Cloudflare IP.")
     if not state["cdn"]:
         raise Fail("اول دامنه رو ببر پشت کلودفلر.", "Put the domain behind Cloudflare first.")
-    state["clean"] = ip
+    state["clean"] = ",".join(ips)
     save()
 
 
@@ -1887,7 +1970,7 @@ def act_site_add(b):
             return save()
         state["sites"].append({"domain": d, "kind": "showcase", "name": name, "contact": contact})
         return commit(users=False, caddy=True)
-    taken = {SOCKS, PANEL, WS, API, 2019} | {s["port"] for s in state["sites"] if "port" in s}
+    taken = {SOCKS, PANEL, WS, API, XHTTP, 2019} | {s["port"] for s in state["sites"] if "port" in s}
     if b.get("kind") == "docker":
         image = str(b.get("image", "")).strip()
         if not re.fullmatch(r"[a-z0-9][\w./:@-]{0,199}", image):
@@ -2107,7 +2190,7 @@ def act_scan(b):
 ACTIONS = {
     "people/add": act_people_add, "people/toggle": act_people_toggle, "people/edit": act_people_edit,
     "people/delete": act_people_delete, "people/log": act_people_log, "activity": act_activity,
-    "activity/clear": act_activity_clear, "free": act_free, "bot/set": act_bot_set, "bot/say": act_bot_say, "label": act_label, "route": act_route,
+    "activity/clear": act_activity_clear, "free": act_free, "bot/set": act_bot_set, "bot/create": act_bot_create, "bot/remove": act_bot_remove, "bot/say": act_bot_say, "label": act_label, "guard": act_guard, "route": act_route,
     "protocol": act_protocol, "sni": act_sni, "domain": act_domain, "clean": act_clean,
     "sites/add": act_site_add, "sites/delete": act_site_delete, "service": act_service, "tunnel/use": act_tunnel_use, "tunnel/open": act_tunnel_open,
     "tunnel/add": act_tunnel_add, "tunnel/remove": act_tunnel_remove, "tunnel/exit": act_exit,
@@ -2115,8 +2198,8 @@ ACTIONS = {
 }
 # What one panel may do on the other server. The family and the password travel by merge() instead.
 REMOTE = {"protocol", "sni", "domain", "clean", "sites/add", "sites/delete", "service", "tunnel/use", "tunnel/add",
-          "tunnel/remove", "tunnel/exit", "tunnel/open", "test", "scan", "activity", "activity/clear", "free", "bot/set", "bot/say"}
-UNLOCKED = {"test", "scan"}  # slow and read-only, must not hold the lock
+          "tunnel/remove", "tunnel/exit", "tunnel/open", "test", "scan", "activity", "activity/clear", "free", "bot/set", "bot/say", "bot/create", "bot/remove"}
+UNLOCKED = {"test", "scan", "bot/create"}  # slow, must not hold the lock
 
 
 def dispatch(name, body):
@@ -2153,7 +2236,7 @@ def qr_svg(text):
     return p.stdout if p.returncode == 0 else b""
 
 
-NAMES = {"reality": "Reality", "ws": "WebSocket", "hysteria": "Hysteria2",
+NAMES = {"reality": "Reality", "xhttp": "XHTTP", "ws": "WebSocket", "hysteria": "Hysteria2",
          "wireguard": "WireGuard", "shadowsocks": "Shadowsocks"}
 
 
@@ -2274,7 +2357,7 @@ def app_data(p):
             "devices": p["devices"], "support": state["label"].get("support", ""), "log": bool(p.get("log")), "time": int(time.time()),
             "ask": askable(p),
             "servers": [{"id": k, "country": "IR" if k == "iran" else where[k].get("country", ""),
-                         "links": [{"key": x, "text": t} for x, t in found if x != "wireguard"]} for k, found in all_links(p, True)]}
+                         "links": [{"key": x, "text": t} for x, t in found if x != "wireguard"]} for k, found in all_links(p, True, True)]}
 
 
 INVITE = {
@@ -2312,7 +2395,7 @@ def subscription(p):
     out = [f"vless://{'0' * 8}-0000-4000-a000-{'0' * 12}@127.0.0.1:1?encryption=none&security=none&type=tcp"
            f"#{quote(status_line(p), safe='')}"]
     if allowed(p):
-        out += [t for _, found in all_links(p, True) for k, t in found if k != "wireguard"]
+        out += [t for _, found in all_links(p, True, True) for k, t in found if k != "wireguard"]
     return "\n".join(out)
 
 
@@ -2329,8 +2412,12 @@ def clash(p):
                 base.update({"type": "vless", "uuid": p["uuid"], "flow": "xtls-rprx-vision", "network": "tcp", "tls": True,
                              "servername": e["sni"], "client-fingerprint": "chrome",
                              "reality-opts": {"public-key": e["pbk"], "short-id": e["sid"]}})
+            elif x == "xhttp":
+                base.update({"type": "vless", "server": clean_ips(e)[0], "port": e["port"], "uuid": p["uuid"],
+                             "network": "xhttp", "tls": True, "servername": e["domain"], "client-fingerprint": "chrome", "alpn": ["h2"],
+                             "xhttp-opts": {"path": web_path(e, x), "host": e["domain"], "mode": "auto"}})
             elif x == "ws":
-                base.update({"type": "vless", "server": e["clean"] or e["domain"], "port": e["port"], "uuid": p["uuid"],
+                base.update({"type": "vless", "server": clean_ips(e)[0], "port": e["port"], "uuid": p["uuid"],
                              "network": "ws", "tls": True, "servername": e["domain"], "client-fingerprint": "chrome",
                              "ws-opts": {"path": e["ws_path"], "headers": {"Host": e["domain"]}}})
             elif x == "hysteria":
@@ -2440,7 +2527,7 @@ def person_page(p, lang):
     for where, items in found:
         rows = []
         for key, text in items:
-            port, net = ends[where]["port"] if key == "ws" else PROTOCOLS[key][0], PROTOCOLS[key][1].upper()
+            port, net = ends[where]["port"] if key in WEB_KEYS else PROTOCOLS[key][0], PROTOCOLS[key][1].upper()
             file = f'<a class="btn btn--quiet" href="{p["token"]}/{where}/alirewa.conf" data-icon="download" download><span>{w["file"]}</span></a>' if key == "wireguard" else ""
             rows.append(f'<li class="line"><span class="chip" data-icon="{key}"></span><div class="stack"><strong><bdi>{NAMES[key]}</bdi></strong>'
                         f'<span class="small"><bdi dir="ltr">{net} {port}</bdi></span></div><div class="actions">{file}{scan(f"{where}/{key}", NAMES[key], text)}{copy(text, w["copy"])}</div></li>')
@@ -2767,20 +2854,6 @@ def main():
             print(f"{t['from']}-{t['key']}", "OK" if t["ms"] is not None else "DOWN", t["ms"] or "")
         for t in live["test"]["sites"]:
             print("site", t["key"], "direct=" + str(t["direct"]), "vpn=" + str(t["vpn"]))
-    elif cmd == "bot":  # token and admins as JSON on stdin, so that no other user of the server sees them; off removes the bot
-        load()
-        tool = load_bot()
-        tool.P = sys.modules[__name__]
-        if sys.argv[2:] == ["off"]:
-            tool.off()
-        elif sys.argv[2:] == ["name"]:
-            tool.load()
-            print(tool.conf["name"])
-        else:
-            if state["role"] != "foreign":
-                raise Fail("ربات باید روی سرور خارج باشه.", "Telegram is filtered in Iran. Run this on the foreign server.")
-            given = json.load(sys.stdin)
-            print(tool.setup(str(given["token"]), str(given["admins"])))
     elif cmd == "serve":
         load()
         check_cert()

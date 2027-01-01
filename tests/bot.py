@@ -46,6 +46,8 @@ def refused(f, *a):
         return True
 
 
+B.run = lambda: None  # the loops are tested in e2e.sh
+B.load()
 TOKEN = "123456:" + "A" * 35
 check("a malformed token is refused", refused(B.setup, "nonsense", "4200"))
 check("a token that Telegram refuses is refused", refused(B.setup, "000000:" + "A" * 35, "4200"))

@@ -24,6 +24,7 @@ guard = threading.RLock()
 typed = {}  # admin chat -> what their next message is the answer to
 outbox = queue.Queue()
 status = {"error": ""}
+turn = 0  # goes up when the bot is set or removed; older loops see it and end
 PAGE = 10
 ONLY = {"gb": [10, 30, 50, 100, 0], "days": [7, 30, 60, 90, 0], "devices": [1, 2, 3, 5, 0]}
 
@@ -79,8 +80,7 @@ def call(method, body=None, token=None, timeout=20, photo=None):
 
 
 def setup(token, admins):
-    """From the command line, while the panel is stopped. An empty token keeps the one that is set."""
-    load()
+    """An empty token keeps the one that is set."""
     token = token.strip() or conf["token"]
     if not TOKEN_RE.fullmatch(token):
         raise P.Fail("توکن درست نیست.", "This is not a bot token. Get one from @BotFather.")
@@ -92,14 +92,20 @@ def setup(token, admins):
         call("deleteWebhook", token=token)
     except Refused as e:
         raise P.Fail("تلگرام قبول نکرد.", "Telegram refused this token." if e.code in (401, 404) else "Telegram did not answer. Try again.")
-    if token != conf["token"]:
-        conf["chats"] = {}  # people of another bot cannot be written to
-    conf.update(token=token, admins=ids, name=me["username"])
-    save()
-    return me["username"]
+    with guard:
+        if token != conf["token"]:
+            conf["chats"] = {}  # people of another bot cannot be written to
+        conf.update(token=token, admins=ids, name=me["username"])
+        save()
+    run()
+    return conf["name"]
 
 
 def off():
+    global turn
+    turn += 1
+    with guard:
+        conf.update(token="", name="", admins=[], chats={})
     try:
         os.unlink(path())
     except FileNotFoundError:
@@ -110,7 +116,7 @@ def view():
     """For the panel. None: this server has no bot."""
     if not conf.get("token"):
         return None
-    return {"name": conf["name"], "users": len([1 for c in conf["chats"].values() if c["links"]]), "admins": len(conf["admins"]),
+    return {"name": conf["name"], "users": len([1 for c in conf["chats"].values() if c["links"]]), "admins": conf["admins"],
             "error": status["error"], **conf["warn"]}
 
 
@@ -178,10 +184,13 @@ def show(chat, text, rows=(), edit=None):
     return call("sendMessage", body)
 
 
-def sender():
+def sender(mine):
     """Notices go out one by one, slower than Telegram's limit."""
-    while True:
-        chat, text = outbox.get()
+    while mine == turn:
+        try:
+            chat, text = outbox.get(timeout=5)
+        except queue.Empty:
+            continue
         for _ in range(3):
             try:
                 show(int(chat), text)
@@ -703,9 +712,9 @@ def safe(u):
         sys.stderr.write(f"bot: {type(e).__name__} {e if isinstance(e, Refused) else ''}\n")
 
 
-def poll():
+def poll(mine):
     offset, pool, ready = 0, ThreadPoolExecutor(4), False
-    while True:
+    while mine == turn:
         try:
             if not ready:
                 call("setMyCommands", {"commands": [{"command": "start", "description": "شروع | Start"}, {"command": "me", "description": "اشتراک من | My subscription"}]})
@@ -713,16 +722,18 @@ def poll():
             found = call("getUpdates", {"offset": offset, "timeout": 50, "allowed_updates": ["message", "callback_query"]}, timeout=65)
             status["error"] = ""
         except Refused as e:
+            if mine != turn:
+                return
             status["error"] = "token" if e.code in (401, 404) else "busy" if e.code == 409 else "offline"
             time.sleep(60 if e.code in (401, 404) else 5)
             continue
-        for u in found:
+        for u in found if mine == turn else ():
             offset = u["update_id"] + 1
             pool.submit(safe, u)
 
 
-def watch():
-    while True:
+def watch(mine):
+    while mine == turn:
         time.sleep(60)
         try:
             warn()
@@ -735,5 +746,12 @@ def start(panel):
     P = panel
     load()
     if conf["token"]:
-        for f in (poll, sender, watch):
-            threading.Thread(target=f, daemon=True).start()
+        run()
+
+
+def run():
+    global turn
+    turn += 1
+    status["error"] = ""
+    for f in (poll, sender, watch):
+        threading.Thread(target=f, args=(turn,), daemon=True).start()

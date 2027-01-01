@@ -52,27 +52,34 @@ Install:
 
 Foreign tunnel ports: --reality-port 443 --xhttp-port 8443 --hysteria-port 443 --reverse-port 2087
 
-On the server, type:  Alirewa          a numbered menu
-or directly:
-  Alirewa status | start | stop | restart | logs
-  Alirewa link                   address of the web panel
-  Alirewa reset                  new panel username and password
+On the server, type:  Alirewa          a short menu
+Users, protocols, Cloudflare, the Telegram bot, websites and backups are in the web panel.
+
+Commands:
+  Alirewa status | start | stop | restart | logs | test
+  Alirewa link | reset           address of the panel | new username and password
   Alirewa domain NAME            connect a domain, with an SSL certificate
-  Alirewa clean-ip [IP]          find fast Cloudflare addresses, or set one
   Alirewa ports                  ports to open in the provider firewall
-  Alirewa bbr                    turn on BBR and network tuning
-  Alirewa test                   test the tunnel, the protocols and filtered sites
-  Alirewa route both|iran|direct     how users connect: plan B is "direct"
-  Alirewa use auto|PATH          automatic tunnel path, or pin one (Iran)
-  Alirewa add TOKEN | remove NAME    foreign servers (Iran)
-  Alirewa token                  token for the Iran server (foreign)
-  Alirewa iran-ip IP|none        address of the Iran server (foreign)
-  Alirewa tgbot | tgbot off      create or remove the Telegram bot (foreign)
-  Alirewa docker-proxy on|off    Docker pulls images through the tunnel (Iran)
   Alirewa backup | restore FILE
-  Alirewa update                 newest version, keeps people and settings
-  Alirewa uninstall
+  Alirewa update | uninstall
 EOF
+  if [[ -d $ETC/servers ]]; then
+    cat <<'EOF'
+
+This server, in Iran:
+  Alirewa add TOKEN | remove NAME    foreign servers
+  Alirewa use auto|PATH              automatic tunnel path, or pin one
+  Alirewa route both|iran|direct     how users connect
+  Alirewa docker-proxy on|off        Docker pulls images through the tunnel
+EOF
+  elif [[ -f $ETC/server.json ]]; then
+    cat <<'EOF'
+
+This server, outside Iran:
+  Alirewa token                  token for the Iran server
+  Alirewa iran-ip IP|none        address of the Iran server
+EOF
+  fi
 }
 
 # ---------------------------------------------------------------- packages
@@ -156,7 +163,16 @@ install_self() {
   tar czf "$APP/bundle.tar.gz" --transform 's,^,alirewa/,' -C "$src" install.sh panel showcase -C "$APP" "$(basename "$APP"/Xray-*.zip)"
 }
 
+add_swap() { # a server with 1 GB gets some air for updates
+  (($(awk '/MemTotal/ {print $2}' /proc/meminfo) < 1500000)) && [[ -z $(swapon --show --noheadings 2>/dev/null) && ! -e /swapfile ]] || return 0
+  (($(df --output=avail -k / | tail -1) > 5000000)) || return 0
+  if fallocate -l 1G /swapfile 2>/dev/null && chmod 600 /swapfile && mkswap /swapfile >/dev/null 2>&1 && swapon /swapfile 2>/dev/null; then
+    grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >>/etc/fstab
+  else rm -f /swapfile; fi
+}
+
 tune_kernel() {
+  add_swap
   modprobe tcp_bbr 2>/dev/null || true
   cat >/etc/sysctl.d/90-alirewa-tunnel.conf <<'EOF'
 net.core.default_qdisc = fq
@@ -954,62 +970,12 @@ cmd_reset() {
   panel_edit login "$u" "$p" && echo "Panel:     $(panel url)"
 }
 
-cmd_tgbot() { # off, or nothing ; the token is read without showing it
-  local token="" admins="" name
-  [[ -f $ETC/server.json ]] || die "Telegram is filtered in Iran. Run this on the foreign server."
-  if [[ ${1:-} == off ]]; then
-    panel_edit bot off && ok "The bot is removed"
-    return
-  fi
-  name=$(panel bot name)
-  title "Telegram bot"
-  echo "  1. In Telegram, open @BotFather, send /newbot and copy the token."
-  echo "  2. Open @userinfobot to see your own numeric ID. It becomes the admin."
-  echo
-  [[ -z $name ]] || echo "  Now: @$name. Press Enter to keep a value."
-  read -rsp "  Bot token (stays hidden while you paste): " token || true
-  echo
-  read -rp "  Numeric ID of the admin (several: 111,222): " admins || true
-  say "Asking Telegram"
-  name=$(printf '%s\n%s\n' "$token" "$admins" | python3 -I -c 'import json,sys; a=sys.stdin.read().split("\n"); print(json.dumps({"token": a[0], "admins": a[1]}))' | panel_edit bot set) \
-    || die "The bot was not saved. The reason is above."
-  ok "Bot: @$name"
-  echo "  Open https://t.me/$name and press Start."
-}
-
 cmd_ports() {
   title "Open these ports in the provider firewall"
   port_rows
   echo
   echo "  ArvanCloud: Cloud server > Firewall > inbound rules"
   echo "  Hetzner: only if you made a firewall for this server"
-}
-
-cmd_cdn() {
-  local a
-  echo
-  echo "  Cloudflare hides the foreign server behind its own addresses."
-  echo "  Use it when the foreign IP is blocked in Iran:"
-  echo "    a. Cloudflare > your domain > DNS: A record to the foreign server, proxy on (orange)"
-  echo "    b. SSL/TLS mode: Full"
-  echo "    c. connect that domain here, on the foreign server"
-  echo
-  echo "  1) Connect the domain"
-  echo "  2) Find fast Cloudflare addresses (run this on the Iran server)"
-  echo "  3) Use one address in the links (on the foreign server)"
-  echo "  4) ArvanCloud: ports to open in the firewall"
-  echo "  5) ArvanCloud: Docker pulls through the tunnel, on"
-  echo "  6) ArvanCloud: Docker pulls through the tunnel, off"
-  echo "  0) Back"
-  a=$(ask "  Number: ")
-  case "$a" in
-    1) cmd_domain ;;
-    2) cmd_clean ;;
-    3) cmd_clean "$(ask "Cloudflare IP (Enter removes it): ")" ;;
-    4) cmd_ports ;;
-    5) cmd_docker_proxy on ;;
-    6) cmd_docker_proxy off ;;
-  esac
 }
 
 cmd_clean() {
@@ -1062,38 +1028,36 @@ cmd_check() { # tunnel, protocols, filtered sites
   return $bad
 }
 
-manage() {
-  local a
+manage() { # only what needs the server itself; the rest is in the panel
+  local a iran=""
+  [[ ! -d $ETC/servers ]] || iran=1
   while true; do
     echo
     echo "  Alirewa VPN $VERSION    $(panel url)"
     echo
-    echo "   1) Status                     7) Cloudflare and ArvanCloud"
-    echo "   2) Start                      8) Turn on BBR"
-    echo "   3) Stop                       9) Update (keeps people and settings)"
-    echo "   4) Restart                   10) Test tunnel, protocols, filtering"
-    echo "   5) Reset username, password  11) Backup"
-    echo "   6) Domain and SSL            12) Uninstall"
-    echo "  13) Plan B: users through Iran or directly"
-    echo "  14) create TGBOT: Telegram bot for users and admin"
-    echo "   0) Exit"
+    echo "  1) Status"
+    echo "  2) Restart"
+    echo "  3) Test"
+    echo "  4) New login"
+    echo "  5) Domain"
+    echo "  6) Update"
+    echo "  7) Uninstall"
+    if [[ -n $iran ]]; then echo "  8) Docker via tunnel"
+    elif ! is_single; then echo "  8) Token for Iran"; fi
+    echo "  0) Exit"
     echo
     a=$(ask "  Number: ")
     case "$a" in
       1) (cmd_status) || true ;;
-      2) (cmd_all start) || true ;;
-      3) (cmd_all stop) || true ;;
-      4) (cmd_all restart) || true ;;
-      5) (cmd_reset) || true ;;
-      6) (cmd_domain) || true ;;
-      7) (cmd_cdn) || true ;;
-      8) (cmd_bbr) || true ;;
-      9) exec "$BIN" update ;;
-      10) (cmd_check) || true ;;
-      11) (cmd_backup) || true ;;
-      12) cmd_uninstall; return ;;
-      13) (cmd_route; cmd_route "$(ask "  both, iran or direct (Enter = no change): ")") || true ;;
-      14) (cmd_tgbot) || true ;;
+      2) (cmd_all restart) || true ;;
+      3) (cmd_check) || true ;;
+      4) (cmd_reset) || true ;;
+      5) (cmd_domain) || true ;;
+      6) exec "$BIN" update ;;
+      7) cmd_uninstall; return ;;
+      8)
+        if [[ -n $iran ]]; then (cmd_docker_proxy "$(ask "  on or off: ")") || true
+        elif ! is_single; then (py token) || true; fi ;;
       0 | q | "") return ;;
       *) echo "  Type a number from the list." ;;
     esac
@@ -1347,7 +1311,6 @@ main() {
     own-ip) [[ -f $ETC/server.json ]] || die "This command is for the foreign server."; py own-ip "$1" ;;
     server-ip) cmd_server_ip "$@" ;;
     route) cmd_route "$@" ;;
-    tgbot) cmd_tgbot "$@" ;;
     site-run) cmd_site_run "$@" ;;
     site-stop) cmd_site_stop "$@" ;;
     docker-proxy) cmd_docker_proxy "$@" ;;

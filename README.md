@@ -60,12 +60,13 @@ phone  →  Iran server  →  tunnel with up to 8 paths  →  server abroad  →
 
 **For the connection**
 
-- Reality, Hysteria2, WireGuard, Shadowsocks and WebSocket, all ready after the install.
+- Reality, XHTTP, Hysteria2, WireGuard, Shadowsocks and WebSocket, all ready after the install.
+- **Protection for users:** block malware, phishing, hidden miners and ads for everyone, each with one switch.
 - Four tunnel paths, and the same four over IPv6 when both servers have it. Each one is checked every 15 seconds and a healthy one takes over when one is blocked.
-- **Plan B in one click.** Move everyone between the Iran server and a direct connection, with a test result next to each way. User links stay the same.
+- **Switch the route in one click.** Move everyone between the Iran server and a direct connection, with a test result next to each way. User links stay the same.
 - **Change a server's IP whenever you need to.** The servers find the new address and reconnect on their own.
 - A real test: the panel opens YouTube, Telegram, Instagram and X through every protocol and shows you what worked.
-- If your server's IP gets blocked, WebSocket can go through Cloudflare. The panel finds the fastest Cloudflare address from inside Iran.
+- If your server's IP gets blocked, XHTTP and WebSocket can go through Cloudflare. The panel looks for clean Cloudflare addresses from inside Iran and gives every user a config for each of the best five.
 
 **For your domain**
 
@@ -175,7 +176,7 @@ There are three ways to connect:
 
 ## Telegram bot
 
-On the **foreign server**, type `Alirewa` and choose `create TGBOT`. It asks for two things:
+In the panel, open **Settings** and find **Telegram bot**. Enter two things:
 
 1. The bot token. [@BotFather](https://t.me/BotFather) gives you one with `/newbot`.
 2. Your numeric Telegram ID. [@userinfobot](https://t.me/userinfobot) shows it. Several admins are separated with commas.
@@ -185,7 +186,7 @@ On the **foreign server**, type `Alirewa` and choose `create TGBOT`. It asks for
 | A user | Sends the subscription link once. After that the bot shows data, days and links, and warns before either runs out |
 | You | Press `/start` for the admin menu: users and their limits, servers, protocols, the tunnel, tests, activity and announcements |
 
-When to warn, and announcements to everyone, are also in the panel under **Settings**. Domains, websites, the password and backups stay in the panel only. To remove the bot: `Alirewa tgbot off`.
+The same place has the warning limits, announcements to everyone, and a button that removes the bot. Domains, websites, the password and backups stay in the panel only.
 
 Treat the bot token like a password. It is kept on the foreign server and the panel never shows it.
 
@@ -213,7 +214,7 @@ If the country cuts the international internet completely, no tunnel works.
 
 Updates, restarts, domains, websites, backups and logs are all in the panel under **Settings**. You shouldn't need the terminal.
 
-If the panel won't open or you forgot the password, type `Alirewa` on the server for a numbered menu. These work directly too:
+If the panel won't open or you forgot the password, type `Alirewa` on the server for a short menu. These work directly too:
 
 | Command | What it does |
 | --- | --- |
@@ -221,16 +222,14 @@ If the panel won't open or you forgot the password, type `Alirewa` on the server
 | `Alirewa link` | Prints the panel address |
 | `Alirewa reset` | Makes a new username and password |
 | `Alirewa test` | Tests the tunnel and every protocol |
-| `Alirewa route direct` | Plan B: everyone connects directly. Also `iran` or `both` |
 | `Alirewa update` | Updates to the newest version |
-| `Alirewa tgbot` | Creates the Telegram bot, on the foreign server |
 | `Alirewa backup` | Saves users, keys and settings |
 | `Alirewa restore FILE` | Brings a backup back |
 | `Alirewa uninstall` | Removes it, after taking a backup |
 
 Updating, or running the installer again, keeps your users and settings.
 
-## Traffic and plan B
+## Traffic and the direct route
 
 Traffic in Iran is often limited or expensive, so it helps to know who uses it:
 
@@ -245,7 +244,7 @@ To switch, open **Tunnel** and pick a way under **Which way do users connect?**
 
 - **Both** is the default. Apps get both ways.
 - **Through Iran** lists only the Iran server.
-- **Direct** is plan B. The Iran server stops carrying users, so it uses almost no traffic.
+- **Direct:** the Iran server stops carrying users, so it uses almost no traffic.
 
 No link changes. Apps pick up the new list when they update the subscription. Look at the test result first: direct only helps while the foreign IP is reachable from Iran.
 

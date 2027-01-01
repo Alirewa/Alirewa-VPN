@@ -266,7 +266,7 @@ check "family page: every config can be copied and scanned" bash -c "curl -kfsS 
 check "family page says vpn or not" bash -c "curl -kfsS '$PAGE/me' | grep -q vpn"
 check "QR code" bash -c "curl -kfsS '$PAGE/iran/wireguard.svg' | grep -q '<svg'"
 check "wireguard file" bash -c "curl -kfsS '$PAGE/main/alirewa.conf' | grep -q PrivateKey"
-check "subscription has every link" bash -c "curl -kfsS '$PAGE/sub' | base64 -d | grep -c : | grep -qE '^[5-8]$'"
+check "subscription has every link" bash -c "curl -kfsS '$PAGE/sub' | base64 -d | grep -c : | grep -qE '^[5-9]$'"
 check "the app gets everything with one code" python3 - "$(api iran state | python3 -c "import json,sys; print(next(p['license'] for p in json.load(sys.stdin)['people'] if p['token'] in '$PAGE'))")" "$PAGE" <<'PY'
 import base64, json, ssl, sys, urllib.request
 c = sys.argv[1]
@@ -406,6 +406,12 @@ check "clear it" api iran activity/clear "{\"id\":\"$BID\"}"
 check "stop recording" api iran people/log "{\"id\":\"$BID\"}"
 check "no log is written any more" in_m iran bash -c 'sleep 8; test ! -s /run/alirewa-users/access.log'
 check "phones connect after that" slow rings 2
+check "block malware from the iran panel" api iran guard '{"key":"bad"}'
+check "the other server does it too" soon api_is foreign "d['guard'] == {'bad': True, 'ads': False}"
+check "the lists are in the config of both" bash -c "grep -q 'ext:security.dat:malware' /srv/iran/etc/alirewa-tunnel/users.json"
+check "block ads as well" api foreign guard '{"key":"ads"}'
+check "iran blocks ads" soon grep -q category-ads-all /srv/iran/etc/alirewa-tunnel/users.json
+check "phones still connect" slow rings 2
 check "free traffic can be set" api iran free '{"server":"iran","gb":"100"}'
 check "traffic of the month" api_is iran "S['iran']['traffic']['month']['free'] == 100 and S['iran']['traffic']['month']['in'] > 0"
 echo "--- telegram bot, against a stand-in for Telegram"
@@ -433,11 +439,9 @@ ThreadingHTTPServer(("127.0.0.1", 8099), H).serve_forever()
 PY
 in_m foreign bash -c 'mkdir -p /etc/systemd/system/alirewa-panel.service.d; printf "[Service]\nEnvironment=ALIREWA_TG=http://127.0.0.1:8099\n" >/etc/systemd/system/alirewa-panel.service.d/tg.conf; systemctl daemon-reload; systemd-run -q --unit=tg python3 /root/tg.py; sleep 1'
 BOT="123456:$(printf 'Ab%.0s' $(seq 18))"
-bot_cmd() { printf '%s\n%s\n' "$1" "$2" >/srv/foreign/root/tg.answers; in_m foreign bash -c 'ALIREWA_TG=http://127.0.0.1:8099 Alirewa tgbot </root/tg.answers; rc=$?; rm /root/tg.answers; exit $rc'; }
-check "the bot does not go on the Iran server" not in_m iran $AT tgbot
-check "a wrong token is refused" not bot_cmd nonsense 4200
-check "the panel runs on after that" soon in_m foreign systemctl is-active alirewa-panel
-check "create TGBOT" bot_cmd "$BOT" 4200
+bot_new() { api "$1" bot/create "{\"server\":\"main\",\"token\":\"$2\",\"admins\":\"4200\"}"; }
+check "a wrong token is refused" not bot_new iran nonsense
+check "create the bot from the iran panel" bot_new iran "$BOT"
 check "the token stays hidden" bash -c "! grep -q '$BOT' /tmp/out && ! grep -rq '$BOT' /srv/iran/etc/alirewa-tunnel && [ \$(stat -c %a /srv/foreign/etc/alirewa-tunnel/telegram.json) = 600 ]"
 check "the iran panel sees the bot" soon api_is iran "S['main']['bot']['name'] == 'alirewa_test_bot'"
 printf 'https://example.com/u/%s/sub' "$(api iran state | python3 -c "import json,sys; print(next(p['token'] for p in json.load(sys.stdin)['people'] if p['id'] == '$BID'))")" >/srv/foreign/root/tg.in
@@ -446,7 +450,11 @@ check "and sees the subscription" soon grep -q '"chat_id": 7000' /srv/foreign/ro
 check "an announcement from the iran panel" api iran bot/say '{"server":"main","text":"Hello from the panel"}'
 check "the user gets it" soon grep -q 'Hello from the panel' /srv/foreign/root/tg.out
 check "the token is in no log" in_m foreign bash -c "! journalctl --no-pager | grep -q '$BOT'"
-check "remove the bot" in_m foreign $AT tgbot off
+check "remove the bot" api iran bot/remove '{"server":"main"}'
+check "it is gone" soon api_is iran "not S['main']['bot']"
+check "and can be made again without a restart" bot_new foreign "$BOT"
+check "it is back" soon api_is iran "S['main']['bot']['name'] == 'alirewa_test_bot'"
+check "remove it again" api foreign bot/remove '{"server":"main"}'
 api iran live >/tmp/live || true
 check "who is online and the load, in one small answer" python3 -c "import json; d=json.load(open('/tmp/live')); assert len(d['servers']) == 2 and d['people']['$BID']['devices'] and 'cpu' in d['servers'][0]['machine']"
 kill "$(cat /tmp/phone2.pid)" "$(cat /tmp/phone3.pid)"
@@ -498,21 +506,24 @@ check "restart the iran server from the foreign panel" soon api foreign service 
 sleep 12
 check "iran is back after the restart" recovers
 api iran login boss $PW >/dev/null || true
-# WebSocket path: the domain is set by hand because a real certificate needs a real domain
-check "websocket connects" in_m iran bash -c '
+# Behind the web server: the domain is set by hand because a real certificate needs a real domain
+web_way() { in_m iran bash -c '
   cd /etc/alirewa-tunnel; cp panel.json /root/p.bak; systemctl stop alirewa-panel
-  python3 - <<PY
-import json
+  python3 - "$1" "$2" "$3" <<PY
+import json, sys
+kind, port, more = sys.argv[1:]
 d = json.load(open("panel.json")); d["domain"] = "vpn.test"; json.dump(d, open("panel.json", "w"))
 json.dump({"inbounds": [{"listen": "127.0.0.1", "port": 2400, "protocol": "socks"}], "outbounds": [{"protocol": "vless",
-  "settings": {"address": "127.0.0.1", "port": 2094, "id": d["testers"][0]["uuid"], "encryption": "none"},
-  "streamSettings": {"network": "ws", "wsSettings": {"path": d["keys"]["ws_path"], "headers": {"X-Forwarded-For": "10.9.14.1"}}}}]}, open("/tmp/ws.json", "w"))
+  "settings": {"address": "127.0.0.1", "port": int(port), "id": d["testers"][0]["uuid"], "encryption": "none"},
+  "streamSettings": {"network": kind, kind + "Settings": {"path": d["keys"]["ws_path"] + more, "headers": {"X-Forwarded-For": "10.9.14.1"}}}}]}, open("/tmp/ws.json", "w"))
 PY
   python3 -I /opt/alirewa-tunnel/panel/panel.py apply; systemd-run -q --unit=ws /opt/alirewa-tunnel/xray run -c /tmp/ws.json; sleep 3
   curl -fsS -m 10 -x socks5h://127.0.0.1:2400 -o /dev/null https://www.gstatic.com/generate_204 &&
   /opt/alirewa-tunnel/xray api statsonlineiplist --server=127.0.0.1:2093 -all | tee /dev/stderr | grep -q 10.9.14.1; rc=$?
-  systemctl stop ws; cp /root/p.bak panel.json; python3 -I /opt/alirewa-tunnel/panel/panel.py apply; systemctl start alirewa-panel; exit $rc'
-check "numbered menu opens" bash -c "$(declare -f in_m); printf '1\n8\n0\n' | in_m iran script -qec Alirewa /dev/null >/tmp/menu; cat /tmp/menu; grep -q '9) Update' /tmp/menu && grep -q 'BBR' /tmp/menu && grep -q 'exit IP' /tmp/menu"
+  systemctl stop ws; cp /root/p.bak panel.json; python3 -I /opt/alirewa-tunnel/panel/panel.py apply; systemctl start alirewa-panel; exit $rc' _ "$@"; }
+check "websocket connects" web_way ws 2094 ""
+check "xhttp connects" web_way xhttp 2092 -x
+check "numbered menu opens" bash -c "$(declare -f in_m); printf '1\n0\n' | in_m iran script -qec Alirewa /dev/null >/tmp/menu; cat /tmp/menu; grep -q '6) Update' /tmp/menu && grep -q 'Docker' /tmp/menu && ! grep -qi 'bot\|Cloudflare' /tmp/menu && grep -q 'exit IP' /tmp/menu"
 check "backup" in_m iran $AT backup
 check "stop" in_m iran $AT stop
 check "stopped" not in_m iran systemctl is-active alirewa-panel
