@@ -67,6 +67,7 @@ or directly:
   Alirewa add TOKEN | remove NAME    foreign servers (Iran)
   Alirewa token                  token for the Iran server (foreign)
   Alirewa iran-ip IP|none        address of the Iran server (foreign)
+  Alirewa tgbot | tgbot off      create or remove the Telegram bot (foreign)
   Alirewa docker-proxy on|off    Docker pulls images through the tunnel (Iran)
   Alirewa backup | restore FILE
   Alirewa update                 newest version, keeps people and settings
@@ -246,7 +247,7 @@ check_web_ports() {
 # Everything that touches JSON lives here. Secrets go through files, not argv.
 py() {
   ETC="$ETC" SOCKS_PORT="$SOCKS_PORT" python3 -I - "$@" <<'PY'
-import base64, glob, ipaddress, json, os, socket, sys
+import base64, glob, ipaddress, json, os, socket, sys, uuid
 ETC = os.environ["ETC"]
 SOCKS = int(os.environ["SOCKS_PORT"])
 METHODS = ["reality", "xhttp", "hysteria", "reverse"]
@@ -298,6 +299,17 @@ def reverse_client(s):
             "tlsSettings": {"serverName": s["sni"], "fingerprint": "chrome",
                             "pinnedPeerCertSha256": s["rcertsha"]}}
 
+# The IPv6 twin of the reverse path has an id of its own, made from the first one,
+# so each of the two is checked alone and old tokens keep working.
+def ruuid6(s):
+    return str(uuid.uuid5(uuid.UUID(s["ruuid"]), "v6"))
+
+def reverse_link(s, addr, user, tag):
+    return {"tag": tag + "-link", "protocol": "vless",
+            "settings": {"address": addr, "port": s["p_reverse"], "id": user,
+                         "encryption": "none", "flow": "xtls-rprx-vision", "reverse": {"tag": tag}},
+            "streamSettings": reverse_client(s)}
+
 def foreign(s):
     cfg = {
         "log": LOG, "policy": POLICY,
@@ -326,21 +338,18 @@ def foreign(s):
             # The Iran panel reaches this panel through the tunnel, by a name that only exists here.
             {"tag": "panel", "protocol": "freedom", "settings": {"redirect": "127.0.0.1:2095", "firewall": [
                 {"action": "allow", "ip": ["127.0.0.1"], "port": "2095"}, {"action": "block"}]}},
-            {"tag": "reverse-link", "protocol": "vless",
-             "settings": {"address": s["iran_ip"], "port": s["p_reverse"], "id": s["ruuid"],
-                          "encryption": "none", "flow": "xtls-rprx-vision",
-                          "reverse": {"tag": "reverse"}},
-             "streamSettings": reverse_client(s)},
         ],
         "routing": {"domainStrategy": "IPIfNonMatch", "rules": [
             {"domain": ["full:panel.alirewa.internal"], "outboundTag": "panel"},
             {"ip": ["geoip:private"], "outboundTag": "block"},
             {"port": "25", "outboundTag": "block"},
-            {"inboundTag": ["reality", "xhttp", "hysteria", "reverse"], "outboundTag": "direct"},
+            {"inboundTag": ["reality", "xhttp", "hysteria", "reverse", "reverse6"], "outboundTag": "direct"},
         ]},
     }
-    if not s["iran_ip"]:
-        cfg["outbounds"].pop()  # no Iran server yet, so nothing to dial
+    if s["iran_ip"]:
+        cfg["outbounds"].append(reverse_link(s, s["iran_ip"], s["ruuid"], "reverse"))
+    if s.get("iran_ip6") and ipv6(s["iran_ip6"]):
+        cfg["outbounds"].append(reverse_link(s, s["iran_ip6"], ruuid6(s), "reverse6"))
     return cfg
 
 def ipv6(to="2606:4700:4700::1111"):
@@ -356,8 +365,8 @@ def ipv6(to="2606:4700:4700::1111"):
 # A blocked IPv4 address often still works over IPv6, so the same paths exist a second time
 # when both servers have it. "v6" is decided when the config is built.
 def methods(s):
-    six = [m + "6" for m in METHODS if m != "reverse"] if s.get("v6") else []
-    return [m for m in METHODS if m != "reverse" or not s.get("no_reverse")] + six
+    four = [m for m in METHODS if m != "reverse" or not s.get("no_reverse")]
+    return four + [m + "6" for m in four if s.get("v6")]
 
 def client_outbounds(s):
     out = family(s, s["ip"])
@@ -412,8 +421,8 @@ def iran():
             continue
         inb.append({"tag": f"rev-{s['name']}", "port": s["p_reverse"], "protocol": "vless",
                     "settings": {"decryption": "none", "users": [
-                        {"id": s["ruuid"], "flow": "xtls-rprx-vision",
-                         "reverse": {"tag": f"t-{s['name']}-reverse"}}]},
+                        {"id": u, "flow": "xtls-rprx-vision", "reverse": {"tag": f"t-{s['name']}-{m}"}}
+                        for m, u in (("reverse", s["ruuid"]), ("reverse6", ruuid6(s)))[:2 if s.get("v6") else 1]]},
                     "streamSettings": reverse_server(s)})
     # One loopback port per path, used only by "Alirewa test".
     for i, t in enumerate(tags):
@@ -477,7 +486,7 @@ def add(path):
                      "Use another --name, or remove the old one first.")
     os.makedirs(ETC + "/servers", mode=0o700, exist_ok=True)
     save(f"{ETC}/servers/{s['name']}.json", s)
-    print(s["name"], 0 if s.get("no_reverse") else s["p_reverse"], s["ip"])
+    print(s["name"], 0 if s.get("no_reverse") else s["p_reverse"], s["ip"], s["ip6"])
 
 def paths():
     i = 0
@@ -498,6 +507,8 @@ elif cmd == "paths":
 elif cmd == "iran-ip":
     d = load(ETC + "/server.json")
     d["iran_ip"] = "" if sys.argv[2] == "none" else sys.argv[2]
+    ip6 = sys.argv[3] if len(sys.argv) > 3 else ""
+    d["iran_ip6"] = "" if ip6 in ("", "none") else str(ipaddress.IPv6Address(ip6))
     save(ETC + "/server.json", d)
 elif cmd == "own-ip":  # only the token carries it
     d = load(ETC + "/server.json")
@@ -747,12 +758,12 @@ EOF
 # --------------------------------------------------------------------- iran
 
 add_token() {
-  local tmp info name port ip
+  local tmp info name port ip ip6
   tmp=$(mktemp)
   printf '%s' "$1" >"$tmp"
   info=$(py add "$tmp") || { rm -f "$tmp"; exit 1; }
   rm -f "$tmp"
-  read -r name port ip <<<"$info"
+  read -r name port ip ip6 <<<"$info"
   if [[ $port == 0 ]]; then
     ok "Foreign server $ip"
     return
@@ -762,6 +773,7 @@ add_token() {
     die "TCP port $port is in use here. Reinstall the foreign side with --reverse-port."
   fi
   open_port "$port/tcp" "$ip"
+  [[ -z $ip6 ]] || open_port "$port/tcp" "$ip6"
   ok "Foreign server $ip"
 }
 
@@ -942,6 +954,29 @@ cmd_reset() {
   panel_edit login "$u" "$p" && echo "Panel:     $(panel url)"
 }
 
+cmd_tgbot() { # off, or nothing ; the token is read without showing it
+  local token="" admins="" name
+  [[ -f $ETC/server.json ]] || die "Telegram is filtered in Iran. Run this on the foreign server."
+  if [[ ${1:-} == off ]]; then
+    panel_edit bot off && ok "The bot is removed"
+    return
+  fi
+  name=$(panel bot name)
+  title "Telegram bot"
+  echo "  1. In Telegram, open @BotFather, send /newbot and copy the token."
+  echo "  2. Open @userinfobot to see your own numeric ID. It becomes the admin."
+  echo
+  [[ -z $name ]] || echo "  Now: @$name. Press Enter to keep a value."
+  read -rsp "  Bot token (stays hidden while you paste): " token || true
+  echo
+  read -rp "  Numeric ID of the admin (several: 111,222): " admins || true
+  say "Asking Telegram"
+  name=$(printf '%s\n%s\n' "$token" "$admins" | python3 -I -c 'import json,sys; a=sys.stdin.read().split("\n"); print(json.dumps({"token": a[0], "admins": a[1]}))' | panel_edit bot set) \
+    || die "The bot was not saved. The reason is above."
+  ok "Bot: @$name"
+  echo "  Open https://t.me/$name and press Start."
+}
+
 cmd_ports() {
   title "Open these ports in the provider firewall"
   port_rows
@@ -1040,6 +1075,7 @@ manage() {
     echo "   5) Reset username, password  11) Backup"
     echo "   6) Domain and SSL            12) Uninstall"
     echo "  13) Plan B: users through Iran or directly"
+    echo "  14) create TGBOT: Telegram bot for users and admin"
     echo "   0) Exit"
     echo
     a=$(ask "  Number: ")
@@ -1057,6 +1093,7 @@ manage() {
       11) (cmd_backup) || true ;;
       12) cmd_uninstall; return ;;
       13) (cmd_route; cmd_route "$(ask "  both, iran or direct (Enter = no change): ")") || true ;;
+      14) (cmd_tgbot) || true ;;
       0 | q | "") return ;;
       *) echo "  Type a number from the list." ;;
     esac
@@ -1170,6 +1207,7 @@ cmd_server_ip() { # name ip [ip6] ; the panel calls this when a foreign server m
   valid_ip "${2:-}" || die "Use: Alirewa server-ip NAME IP"
   port=$(py server-ip "$@")
   [[ $port == 0 ]] || open_port "$port/tcp" "$2"
+  [[ $port == 0 || ${3:-none} == none ]] || open_port "$port/tcp" "$3"
   apply_config
   ok "$1 is now at $2"
 }
@@ -1305,10 +1343,11 @@ main() {
     iran-ip)
       [[ -f $ETC/server.json ]] || die "This command is for the foreign server."
       [[ ${1:-} == none ]] || valid_ip "${1:-}" || die "Use: Alirewa iran-ip IP|none"
-      py iran-ip "$1"; apply_config ;;
+      py iran-ip "$1" "${2:-}"; apply_config ;;
     own-ip) [[ -f $ETC/server.json ]] || die "This command is for the foreign server."; py own-ip "$1" ;;
     server-ip) cmd_server_ip "$@" ;;
     route) cmd_route "$@" ;;
+    tgbot) cmd_tgbot "$@" ;;
     site-run) cmd_site_run "$@" ;;
     site-stop) cmd_site_stop "$@" ;;
     docker-proxy) cmd_docker_proxy "$@" ;;

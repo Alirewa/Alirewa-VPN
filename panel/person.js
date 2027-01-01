@@ -9,16 +9,13 @@ function say(text) {
   clearTimeout(timer);
   timer = setTimeout(() => toast.classList.remove('on'), 2500);
 }
-function device(name) {
-  all('[data-device]', b => b.setAttribute('aria-pressed', b.dataset.device === name));
-  all('[data-for]', s => { s.hidden = s.dataset.for !== name; });
-}
 function route(name) {
   all('[data-route]', b => b.setAttribute('aria-pressed', b.dataset.route === name));
   all('[data-from]', s => { s.hidden = s.dataset.from !== name; });
 }
 const ua = navigator.userAgent;
-device(/iphone|ipad/i.test(ua) ? 'ios' : /windows/i.test(ua) ? 'windows' : /mac/i.test(ua) ? 'mac' : 'android');
+const own = $(`[data-for="${/iphone|ipad/i.test(ua) ? 'ios' : /windows/i.test(ua) ? 'windows' : /mac/i.test(ua) ? 'mac' : 'android'}"]`);
+if (own) own.parentNode.prepend(own); // the apps of this device come first
 const first = $('[data-route]');
 if (first) route(first.dataset.route);
 
@@ -27,7 +24,6 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
   const d = b.dataset;
-  if (d.device) device(d.device);
   if (d.route) route(d.route);
   if ('close' in d) popup.close();
   if (d.copy) {

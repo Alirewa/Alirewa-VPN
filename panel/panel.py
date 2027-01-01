@@ -56,9 +56,12 @@ USER_RE = re.compile(r"[A-Za-z0-9_.-]{3,32}")
 # period: the usage starts from zero again every so many days, counted from cycle.
 PLAN = {"quota": 0, "expires": 0, "start": 0, "devices": 2, "wait": 0, "period": 0, "cycle": 0, "log": 0}
 
+GB = 2 ** 30  # as phones and VPN apps count it
+
 STARTED = time.time()
 lock = threading.RLock()
 state = {}
+bot = None  # the module bot.py, loaded by the running panel
 live = {"paths": [], "exit_ip": "", "checked": 0, "cert": None, "dns": None, "ip6": None, "linked": None, "closed": [],
         "scan": {"at": 0, "ips": []},
         "test": {"at": 0, "running": False, "protocols": [], "sites": []}}
@@ -111,6 +114,8 @@ def load():
     for p in state["people"] + state["testers"]:  # fields that older versions did not have
         for k, v in PLAN.items():
             p.setdefault(k, v)
+        if p["quota"] % 10 ** 7 == 0 and p["quota"] % GB:  # versions before 0.5.0 counted 1000 MB for a GB, and apps showed 10 as 9.3
+            p["quota"] = round(p["quota"] / 10 ** 9 * GB)
     state.setdefault("label", {"text": "{user}", "at": 0})
     state.setdefault("route", {"mode": "both", "at": 0})
 
@@ -202,7 +207,7 @@ def limits(b):
         raise Fail("حجم، روز و تعداد دستگاه رو با عدد بنویس. اگه خالی بذاری نامحدود می‌شه.",
                    "Data, days and devices must be numbers. Empty means unlimited.")
     later, monthly = bool(days and b.get("wait")), bool(gb and b.get("monthly"))
-    return {"quota": round(gb * 10 ** 9), "expires": int(time.time()) + days * 86400 if days and not later else 0,
+    return {"quota": round(gb * GB), "expires": int(time.time()) + days * 86400 if days and not later else 0,
             "wait": days if later else 0, "devices": devices,
             "period": 30 if monthly else 0, "cycle": int(time.time()) if monthly else 0}
 
@@ -773,13 +778,14 @@ def linked():
         live["linked"] = None
         return
     found = set()
-    for line in run(["ss", "-Htn", "state", "established", "dst", s["iran_ip"]])[1].splitlines():
-        cols = line.split()
-        here, there = cols[-2].rsplit(":", 1)[1], cols[-1].rsplit(":", 1)[1]
-        for name, port, side in (("reality", s["p_reality"], here), ("xhttp", s["p_xhttp"], here),
-                                 ("reverse", s["p_reverse"], there)):
-            if side == str(port):
-                found.add(name)
+    for six, ip in (("", s["iran_ip"]), ("6", s.get("iran_ip6"))):
+        for line in run(["ss", "-Htn", "state", "established", "dst", f"[{ip}]" if six else ip])[1].splitlines() if ip else []:
+            cols = line.split()
+            here, there = cols[-2].rsplit(":", 1)[1], cols[-1].rsplit(":", 1)[1]
+            for name, port, side in (("reality", s["p_reality"], here), ("xhttp", s["p_xhttp"], here),
+                                     ("reverse", s["p_reverse"], there)):
+                if side == str(port):
+                    found.add(name + six)
     live["linked"], live["checked"] = sorted(found), int(time.time())
     shut = []  # does the provider firewall of the Iran server let people in?
     for port in (2096, 2053, 2054):
@@ -942,7 +948,7 @@ def relay(name):
         began = time.time()
         try:
             busy = time.time() - watched < 40
-            good = talk(server, 0 if not good or outbox.get(name) else 4 if busy else 20)
+            good = talk(server, 0 if not good or outbox.get(name) else 2 if busy else 20)
         except Exception as e:  # a bad answer must not end the link
             sys.stderr.write(f"relay {name}: {e!r}\n")
             good = False
@@ -979,8 +985,8 @@ def answer_sync(msg):
         answers[str(x["id"])] = (int(x["code"]), x["data"])
     if msg["results"]:
         ring()
-    learn_iran(str(msg["entry"]["host"]))
-    wait = min(float(msg["wait"]), 4 if time.time() - watched < 40 else 20)
+    learn_iran(str(msg["entry"]["host"]), str(msg["entry"].get("ip6") or ""))
+    wait = min(float(msg["wait"]), 2 if time.time() - watched < 40 else 20)
     with bell:
         if not jobs and wait > 0:
             bell.wait(wait)
@@ -988,12 +994,15 @@ def answer_sync(msg):
     return {**message("iran"), "jobs": todo}
 
 
-def learn_iran(host):
-    """The reverse path needs the Iran address. Take it from the Iran server itself."""
+def learn_iran(host, ip6=""):
+    """The reverse paths need the addresses of Iran. Take them from the Iran server itself."""
     ipaddress.ip_address(host)
-    if foreign_file().get("iran_ip") != host and live.get("learned") != host:
-        live["learned"] = host
-        threading.Timer(5, lambda: run([CLI, "iran-ip", host])).start()
+    if ip6:
+        ipaddress.IPv6Address(ip6)
+    f = foreign_file()
+    if (f.get("iran_ip"), f.get("iran_ip6", "")) != (host, ip6) and live.get("learned") != (host, ip6):
+        live["learned"] = (host, ip6)
+        threading.Timer(5, lambda: run([CLI, "iran-ip", host, ip6 or "none"])).start()
 
 
 def remote(server, name, body):
@@ -1137,7 +1146,7 @@ def watch_loop():
             read_visits()
         except Exception as e:  # the loop must survive any single failure
             sys.stderr.write(f"watch_loop: {e!r}\n")
-        time.sleep(5)
+        time.sleep(2 if time.time() - watched < 15 else 5)
 
 
 def monitor():
@@ -1337,6 +1346,28 @@ def act_people_log(b):
     p["log"], p["at"] = int(not p["log"]), now_ms()
     commit()
     share()
+
+
+def act_bot_set(b):
+    """When the bot warns people: days before the end, and percent of the data that is left."""
+    try:
+        days, percent = int(b.get("days") or 0), int(b.get("percent") or 0)
+    except (TypeError, ValueError):
+        days = -1
+    if not bot or not (0 <= days <= 60 and 0 <= percent <= 90):
+        raise Fail("روز باید بین ۰ تا ۶۰ و درصد بین ۰ تا ۹۰ باشه.", "Days must be 0 to 60 and percent 0 to 90.")
+    bot.conf["warn"] = {"days": days, "percent": percent}
+    bot.save()
+
+
+def act_bot_say(b):
+    text = str(b.get("text", "")).strip()
+    if not bot or not bot.view():
+        raise Fail("این سرور ربات نداره.", "This server has no bot.")
+    if not 1 <= len(text) <= 2000:
+        raise Fail("متن اطلاعیه باید بین ۱ تا ۲۰۰۰ حرف باشه.", "The announcement must have 1 to 2000 letters.")
+    if not bot.say(text):
+        raise Fail("هنوز کسی اشتراکش رو به ربات وصل نکرده.", "Nobody has connected a subscription to the bot yet.")
 
 
 def act_free(b):
@@ -1571,11 +1602,26 @@ def view():
         "tunnel": {"mode": tunnel_mode(), "paths": live["paths"], "exit_ip": live["exit_ip"],
                    "checked": live["checked"], "linked": live["linked"], "exit": state["exit"],
                    "servers": [{"name": s["name"], "ip": s["ip"]} for s in tunnel_servers()]},
-        "test": live["test"], "scan": live["scan"], "closed": live["closed"],
+        "bot": bot.view() if bot else None, "test": live["test"], "scan": live["scan"], "closed": live["closed"],
         "protocols": {k: {"on": state["protocols"][k], "ready": enabled(k)} for k in PROTOCOLS},
         "usage": {p["id"]: {"up": p["up"], "down": p["down"], "seen": p["seen"], "online": p["seen"] > now - 75 or bool(online.get(p["id"]))}
                   for p in state["people"]},
     }
+
+
+def pulse():
+    """The part of overview() that changes by the second. An open panel asks for it every two seconds."""
+    global watched
+    watched = time.time()
+    seen = [({**view(), "online": True}, 0)] + [({**x["view"], "id": k, "online": watched - x["at"] < 75}, round(watched - x["at"]))
+                                                for k, x in peers.items() if k in state["remotes"]]
+    found = all_devices()
+    return {"servers": [{**{k: s[k] for k in ("id", "online", "machine", "usage", "traffic")}, "age": age} for s, age in seen],
+            "people": {p["id"]: {"used": used(p), "active": allowed(p), "devices": shown_devices(p, found)} for p in state["people"]}}
+
+
+def shown_devices(p, found):
+    return [{"ip": "WireGuard" if d[2].startswith(WG_NET) else d[2], "since": d[0], "from": d[3], "ok": ok} for _, d, ok in device_list(p, found)]
 
 
 def overview():
@@ -1602,8 +1648,7 @@ def overview():
                         "used": used(p), "quota": p["quota"], "expires": p["expires"], "active": allowed(p),
                         "limit": p["devices"], "wait": p["wait"], "monthly": bool(p["period"]), "log": bool(p["log"]),
                         "renew": p["cycle"] + p["period"] * 86400 if p["period"] else 0,
-                        "devices": [{"ip": "WireGuard" if d[2].startswith(WG_NET) else d[2], "since": d[0], "from": d[3], "ok": ok}
-                                    for _, d, ok in device_list(p, found)],
+                        "devices": shown_devices(p, found),
                         "groups": [{"from": k, "links": [{"key": x, "text": t} for x, t in found]}
                                    for k, found in all_links(p)]} for p in state["people"]]}
 
@@ -1680,12 +1725,15 @@ def act_people_edit(b):
     p = person(b.get("id"))
     b = {"devices": p["devices"], **b}
     name = free_name(b.get("name", p["name"]), p["id"])
+    only = {"name": (), "gb": ("quota", "period", "cycle"), "days": ("expires", "wait"), "devices": ("devices",)}.get(b.get("only"))
     if b.get("reset"):
         p["start"] += used(p)
     else:
         new = limits(b)
         if new["period"] and p["period"]:
             new["cycle"] = p["cycle"]  # keep the day on which the month starts
+        if only is not None:  # the bot changes one limit at a time
+            new = {k: new[k] for k in only}
         p.update(new, name=name)
     p["at"] = now_ms()
     commit()
@@ -2053,7 +2101,7 @@ def act_scan(b):
 ACTIONS = {
     "people/add": act_people_add, "people/toggle": act_people_toggle, "people/edit": act_people_edit,
     "people/delete": act_people_delete, "people/log": act_people_log, "activity": act_activity,
-    "activity/clear": act_activity_clear, "free": act_free, "label": act_label, "route": act_route,
+    "activity/clear": act_activity_clear, "free": act_free, "bot/set": act_bot_set, "bot/say": act_bot_say, "label": act_label, "route": act_route,
     "protocol": act_protocol, "sni": act_sni, "domain": act_domain, "clean": act_clean,
     "sites/add": act_site_add, "sites/delete": act_site_delete, "service": act_service, "tunnel/use": act_tunnel_use, "tunnel/open": act_tunnel_open,
     "tunnel/add": act_tunnel_add, "tunnel/remove": act_tunnel_remove, "tunnel/exit": act_exit,
@@ -2061,7 +2109,7 @@ ACTIONS = {
 }
 # What one panel may do on the other server. The family and the password travel by merge() instead.
 REMOTE = {"protocol", "sni", "domain", "clean", "sites/add", "sites/delete", "service", "tunnel/use", "tunnel/add",
-          "tunnel/remove", "tunnel/exit", "tunnel/open", "test", "scan", "activity", "activity/clear", "free"}
+          "tunnel/remove", "tunnel/exit", "tunnel/open", "test", "scan", "activity", "activity/clear", "free", "bot/set", "bot/say"}
 UNLOCKED = {"test", "scan"}  # slow and read-only, must not hold the lock
 
 
@@ -2181,7 +2229,7 @@ def app_links(a):
 
 
 def amount(b):
-    return f"{b / 10 ** 9:.1f}".removesuffix(".0") + " GB" if b >= 10 ** 9 else f"{b // 10 ** 6} MB"
+    return f"{b / GB:.1f}".removesuffix(".0") + " GB" if b >= GB else f"{b >> 20} MB"
 
 
 def days_left(p):
@@ -2193,13 +2241,21 @@ def sub_url(p):
     return f"{public_url()}/u/{p['token']}/sub" if on_domain() else ""
 
 
+def subscriptions(p):
+    """[(server id, link)] on every domain, Iran first. Each one gives all servers, so one can stand in for another."""
+    found = {k: f"{x['view']['pages']}{p['token']}/sub" for k, x in list(peers.items()) if x["view"].get("trusted")}
+    if on_domain():
+        found[my_id()] = sub_url(p)
+    return sorted(found.items(), key=lambda x: (x[0] != "iran", x[0]))
+
+
 def status_line(p):
     """Name of the first, fake entry of a subscription: what is left, visible in every app."""
     if not allowed(p):
-        return "⛔ اعتبار تموم شده، تمدید کن"
-    volume = f"{amount(p['quota'] - used(p))} مانده" if p["quota"] else "حجم نامحدود"
-    days = f"{p['wait'] or days_left(p)} روز مانده" if p["expires"] or p["wait"] else "بدون تاریخ پایان"
-    return f"{volume} | {days}"
+        return "⛔ account ended | ask the admin to renew"
+    volume = f"{(p['quota'] - used(p)) / GB:.1f}".removesuffix(".0") + "G" if p["quota"] else "Unlimited"
+    n = p["wait"] or days_left(p)
+    return f"🌐 account Traffic: {volume} | {'No end date' if n is None else '1 day' if n == 1 else f'{n} days'}"
 
 
 def subscription(p):
@@ -2252,10 +2308,10 @@ WORDS = {
            "other": "English", "otherlang": "en", "device": "دستگاه", "android": "اندروید", "ios": "آیفون",
            "windows": "ویندوز", "mac": "مک", "volume": "حجم باقی‌مونده", "time": "زمان باقی‌مونده", "of": "از {}", "used": "مصرف: {}",
            "nolimit": "نامحدود", "days": "{} روز", "over": "اعتبارت تموم شده. برای تمدید به مدیر پیام بده.",
-           "apps": "برنامه", "appsnote": "یکی رو نصب کن و «افزودن به برنامه» رو بزن. اگه این دکمه رو نداشت، لینک اشتراک رو کپی کن و توی برنامه واردش کن.",
+           "apps": "برنامه‌ها", "appsnote": "یکی رو نصب کن و «افزودن» رو بزن. اگه این دکمه رو نداشت، لینک اشتراک رو کپی کن و توی برنامه واردش کن.",
            "appscopy": "یکی رو نصب کن، «کپی همه» رو بزن و توی برنامه از کلیپ‌بورد واردش کن.",
-           "sub": "لینک اشتراک", "subnote": "همهٔ سرورها رو یکجا به برنامه اضافه می‌کنه و خودش به‌روز می‌مونه.", "scan": "با برنامهٔ روی گوشی این کد رو اسکن کن.", "close": "بستن",
-           "install": "دانلود", "version": "نسخهٔ {}", "places": "هم‌زمان روی {} دستگاه کار می‌کنه.", "import": "افزودن به برنامه", "copyall": "کپی همه", "ways": "کانفیگ‌ها، تک‌تک", "waysnote": "اگه یکی وصل نشد، یکی دیگه رو امتحان کن.", "way": "مسیر",
+           "sub": "لینک اشتراک", "spare": "زاپاس، اگه لینک بالا باز نشد:", "subnote": "همهٔ سرورها رو یکجا به برنامه اضافه می‌کنه و خودش به‌روز می‌مونه.", "scan": "با برنامهٔ روی گوشی این کد رو اسکن کن.", "close": "بستن",
+           "install": "دانلود", "version": "نسخهٔ {}", "places": "هم‌زمان روی {} دستگاه کار می‌کنه.", "import": "افزودن", "copyall": "کپی همه", "ways": "کانفیگ‌ها، تک‌تک", "waysnote": "اگه یکی وصل نشد، یکی دیگه رو امتحان کن.", "way": "مسیر",
            "iran": "از طریق ایران", "direct": "مستقیم به {}",
            "file": "دانلود فایل", "copy": "کپی", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن رو کپی کن",
            "log": "مدیر، سایت‌ها و آدرس‌هایی که با این وی‌پی‌ان باز می‌کنی رو تا یک هفته می‌بینه.",
@@ -2264,9 +2320,9 @@ WORDS = {
            "other": "فارسی", "otherlang": "fa", "device": "Device", "android": "Android", "ios": "iPhone",
            "windows": "Windows", "mac": "Mac", "volume": "Data left", "time": "Time left", "of": "of {}", "used": "Used: {}",
            "nolimit": "Unlimited", "days": "{} days", "over": "Your plan has ended. Ask the admin to renew it.",
-           "apps": "App", "appsnote": "Install one and press Import. If it has no such button, copy the subscription link and add it in the app.",
+           "apps": "Apps", "appsnote": "Install one and press Import. If it has no such button, copy the subscription link and add it in the app.",
            "appscopy": "Install one, press Copy all, then import from the clipboard in the app.",
-           "sub": "Subscription link", "subnote": "Adds every server to the app at once and keeps them up to date.", "scan": "Scan this code with the app on your phone.", "close": "Close",
+           "sub": "Subscription link", "spare": "Spare, if the link above does not open:", "subnote": "Adds every server to the app at once and keeps them up to date.", "scan": "Scan this code with the app on your phone.", "close": "Close",
            "install": "Download", "version": "Version {}", "places": "Works on {} devices at the same time.", "import": "Import", "copyall": "Copy all", "ways": "Configs, one by one", "waysnote": "If one does not connect, try another.", "way": "Route",
            "iran": "Through Iran", "direct": "Direct to {}",
            "file": "Get file", "copy": "Copy", "qr": "QR code", "copied": "Copied", "copythis": "Copy this text",
@@ -2310,9 +2366,11 @@ def person_page(p, lang):
     over = "" if allowed(p) else f'<p class="callout callout--warn">{w["over"]}</p>'
     found, ends = all_links(p, True), dict(entries())
     everything = "\n".join(t for _, items in found for k, t in items if k != "wireguard")
+    spare = "".join(f'<p class="small">{w["spare"]}</p><div class="linkbox"><code dir="ltr">{html.escape(u)}</code>{copy(u, w["copy"], " btn--quiet")}</div>'
+                    for k, u in subscriptions(p) if k != my_id())
     subscribe = (f'<section class="card sub"><div class="stack"><h2>{w["sub"]}</h2><p class="note">{w["subnote"]}</p></div>'
                  f'<div class="sub-do"><code class="code" dir="ltr">{html.escape(sub)}</code><div class="actions">{copy(sub, w["copy"], " btn--primary")}'
-                 f'{scan("sub/sub", w["sub"], sub)}</div></div><img class="qr" src="{p["token"]}/sub/sub.svg" alt="{w["qr"]}"></section>') if sub else ""
+                 f'{scan("sub/sub", w["sub"], sub)}</div>{spare}</div><img class="qr" src="{p["token"]}/sub/sub.svg" alt="{w["qr"]}"></section>') if sub else ""
     guides = ""
     for device, apps in APPS.items():
         rows = []
@@ -2320,12 +2378,12 @@ def person_page(p, lang):
             deep = sub and a["add"].format(enc=quote(sub, safe=""), url=sub, name="AlirewaPanel")
             add = f'<a class="btn" href="{html.escape(deep)}" data-icon="plus">{w["import"]}</a>' if deep else ""
             new = app_links(a)
-            version_ = f'<span class="small">{w["version"].format("<bdi>" + new["version"] + "</bdi>")}</span>' if new["version"] else ""
-            get = "".join(f'<a class="btn btn--quiet" href="{html.escape(url_)}" rel="noreferrer" data-icon="download"><span>{w["install"]}</span>'
-                          f'{" " + label if label else ""}</a>' for label, url_ in new["links"])
-            rows.append(f'<li class="line line--app"><img class="app-icon" src="/assets/{a["icon"]}.png" width="40" height="40" alt="">'
-                        f'<div class="stack"><strong><bdi>{a["name"]}</bdi></strong>{version_}</div><div class="actions">{get}{add}</div></li>')
-        guides += f'<ul class="lines" data-for="{device}" hidden>{"".join(rows)}</ul>'
+            version_ = f'<span class="small"><bdi dir="ltr">{new["version"]}</bdi></span>' if new["version"] else ""
+            get = "".join(f'<a class="ibtn{" ibtn--text" if label else ""}" href="{html.escape(url_)}" rel="noreferrer" title="{w["install"]}" aria-label="{w["install"]} {a["name"]} {label}"'
+                          f'{"" if label else " data-icon=download"}>{f"<bdi>{label}</bdi>" if label else ""}</a>' for label, url_ in new["links"])
+            rows.append(f'<div class="client"><img class="app-icon" src="/assets/{a["icon"]}.png" width="40" height="40" alt="">'
+                        f'<div class="stack"><strong><bdi>{a["name"]}</bdi></strong>{version_}</div>{get}{add}</div>')
+        guides += f'<div data-for="{device}"><dt data-icon="{"phone" if device in ("android", "ios") else "computer"}">{w[device]}</dt><dd>{"".join(rows)}</dd></div>'
     tabs, groups = "", ""
     for where, items in found:
         rows = []
@@ -2398,11 +2456,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(302, extra=[("Location", base)])
         if path.startswith(base):
             name = path[len(base):] or "index.html"
-            if name == "api/state":
+            if name in ("api/state", "api/live"):
                 if not self.session():
                     return self.json(401, {"error": "login"})
                 with lock:
-                    return self.json(200, overview())
+                    data = overview() if name == "api/state" else pulse()
+                return self.json(200, data)
             if name == "api/token":
                 if not self.session():
                     return self.json(401, {"error": "login"})
@@ -2597,6 +2656,14 @@ class Handler(BaseHTTPRequestHandler):
                              "HttpOnly; Secure; SameSite=Strict")])
 
 
+def load_bot():
+    global bot
+    sys.path.insert(0, WEB)  # the service runs isolated, without its own folder in the path
+    import bot as module
+    bot = module
+    return bot
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "serve"
     if cmd == "init":
@@ -2644,11 +2711,26 @@ def main():
             print(f"{t['from']}-{t['key']}", "OK" if t["ms"] is not None else "DOWN", t["ms"] or "")
         for t in live["test"]["sites"]:
             print("site", t["key"], "direct=" + str(t["direct"]), "vpn=" + str(t["vpn"]))
+    elif cmd == "bot":  # token and admins as JSON on stdin, so that no other user of the server sees them; off removes the bot
+        load()
+        tool = load_bot()
+        tool.P = sys.modules[__name__]
+        if sys.argv[2:] == ["off"]:
+            tool.off()
+        elif sys.argv[2:] == ["name"]:
+            tool.load()
+            print(tool.conf["name"])
+        else:
+            if state["role"] != "foreign":
+                raise Fail("ربات باید روی سرور خارج باشه.", "Telegram is filtered in Iran. Run this on the foreign server.")
+            given = json.load(sys.stdin)
+            print(tool.setup(str(given["token"]), str(given["admins"])))
     elif cmd == "serve":
         load()
         check_cert()
         load_apps()
         load_visits()
+        load_bot().start(sys.modules[__name__])
         for f in (monitor, watch_loop):
             threading.Thread(target=f, daemon=True).start()
         ThreadingHTTPServer.daemon_threads = True

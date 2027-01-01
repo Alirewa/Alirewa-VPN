@@ -148,10 +148,17 @@ for m in foreign iran; do # public looking addresses that exist only between the
   i=$((i + 1))
 done
 check "the token brings the IPv6 address" in_m iran $AT add "$(in_m foreign $AT token)"
+check "the foreign server learns the iran IPv6" slow in_m foreign grep -q '"iran_ip6": "2a0f:ff00:2::2"' /etc/alirewa-tunnel/server.json
 cut -i ve-iran -o ve-foreign; cut -i ve-foreign -o ve-iran
 check "auto moves to IPv6" recovers
 check "reality over IPv6" path_state reality6 OK
 check "hysteria over IPv6" path_state hysteria6 OK
+check "reverse over IPv6" slow path_state reverse6 OK
+for p in 'tcp --dport 443' 'tcp --dport 8443' 'udp --dport 443'; do ip6tables -I FORWARD -i ve-iran -o ve-foreign -p $p -j DROP; done
+sleep 20
+check "iran cannot open anything: the reverse path over IPv6 carries on" recovers
+check "only reverse over IPv6 is left" bash -c "$(declare -f in_m); in_m iran $AT test tunnel | grep OK | grep -vc reverse6 | grep -qx 0"
+ip6tables -F FORWARD
 heal
 
 fi
@@ -299,7 +306,7 @@ user_is() { api_is "$1" "[p['active'] for p in d['people'] if p['id'] == '$BID']
 patient() { slow "$@" || slow "$@"; } # a silent device gives its place up after about two minutes
 check "bad volume refused" not api iran people/edit "{\"id\":\"$BID\",\"gb\":\"x\"}"
 check "set 30 GB and 30 days" api iran people/edit "{\"id\":\"$BID\",\"gb\":\"30\",\"days\":\"30\"}"
-check "limits reach the other server" soon api_is foreign "[p['quota'] for p in d['people'] if p['id'] == '$BID'] == [30 * 10**9]"
+check "limits reach the other server" soon api_is foreign "[p['quota'] for p in d['people'] if p['id'] == '$BID'] == [30 * 2**30]"
 check "user connects" slow use_it
 check "set a tiny volume" api foreign people/edit "{\"id\":\"$BID\",\"gb\":\"0.000001\"}"
 use_it || true
@@ -392,6 +399,47 @@ check "no log is written any more" in_m iran bash -c 'sleep 8; test ! -s /run/al
 check "phones connect after that" slow rings 2
 check "free traffic can be set" api iran free '{"server":"iran","gb":"100"}'
 check "traffic of the month" api_is iran "S['iran']['traffic']['month']['free'] == 100 and S['iran']['traffic']['month']['in'] > 0"
+echo "--- telegram bot, against a stand-in for Telegram"
+cat >/srv/foreign/root/tg.py <<'PY'
+import json, os, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import time
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        body, method = self.rfile.read(int(self.headers["Content-Length"])).decode(), self.path.rsplit("/", 1)[1]
+        out = {"username": "alirewa_test_bot"} if method == "getMe" else {}
+        if method == "getUpdates":
+            out = []
+            if os.path.exists("/root/tg.in"):
+                out = [{"update_id": int(time.time()), "message": {"chat": {"id": 7000, "type": "private"}, "from": {"id": 7000}, "text": open("/root/tg.in").read()}}]
+                os.unlink("/root/tg.in")
+            else:
+                time.sleep(1)
+        elif method == "sendMessage":
+            open("/root/tg.out", "a").write(body + "\n")
+        data = json.dumps({"ok": True, "result": out}).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+ThreadingHTTPServer(("127.0.0.1", 8099), H).serve_forever()
+PY
+in_m foreign bash -c 'mkdir -p /etc/systemd/system/alirewa-panel.service.d; printf "[Service]\nEnvironment=ALIREWA_TG=http://127.0.0.1:8099\n" >/etc/systemd/system/alirewa-panel.service.d/tg.conf; systemctl daemon-reload; systemd-run -q --unit=tg python3 /root/tg.py; sleep 1'
+BOT="123456:$(printf 'Ab%.0s' $(seq 18))"
+bot_cmd() { printf '%s\n%s\n' "$1" "$2" >/srv/foreign/root/tg.answers; in_m foreign bash -c 'ALIREWA_TG=http://127.0.0.1:8099 Alirewa tgbot </root/tg.answers; rc=$?; rm /root/tg.answers; exit $rc'; }
+check "the bot does not go on the Iran server" not in_m iran $AT tgbot
+check "a wrong token is refused" not bot_cmd nonsense 4200
+check "the panel runs on after that" soon in_m foreign systemctl is-active alirewa-panel
+check "create TGBOT" bot_cmd "$BOT" 4200
+check "the token stays hidden" bash -c "! grep -q '$BOT' /tmp/out && ! grep -rq '$BOT' /srv/iran/etc/alirewa-tunnel && [ \$(stat -c %a /srv/foreign/etc/alirewa-tunnel/telegram.json) = 600 ]"
+check "the iran panel sees the bot" soon api_is iran "S['main']['bot']['name'] == 'alirewa_test_bot'"
+printf 'https://example.com/u/%s/sub' "$(api iran state | python3 -c "import json,sys; print(next(p['token'] for p in json.load(sys.stdin)['people'] if p['id'] == '$BID'))")" >/srv/foreign/root/tg.in
+check "a user connects with the link" soon api_is iran "S['main']['bot']['users'] == 1"
+check "and sees the subscription" soon grep -q '"chat_id": 7000' /srv/foreign/root/tg.out
+check "an announcement from the iran panel" api iran bot/say '{"server":"main","text":"Hello from the panel"}'
+check "the user gets it" soon grep -q 'Hello from the panel' /srv/foreign/root/tg.out
+check "the token is in no log" in_m foreign bash -c "! journalctl --no-pager | grep -q '$BOT'"
+check "remove the bot" in_m foreign $AT tgbot off
+api iran live >/tmp/live || true
+check "who is online and the load, in one small answer" python3 -c "import json; d=json.load(open('/tmp/live')); assert len(d['servers']) == 2 and d['people']['$BID']['devices'] and 'cpu' in d['servers'][0]['machine']"
 kill "$(cat /tmp/phone2.pid)" "$(cat /tmp/phone3.pid)"
 
 fi

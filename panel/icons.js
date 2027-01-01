@@ -21,6 +21,7 @@ const I = {
   details: '<path d="M4 7h16M4 12h16M4 17h10"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
   edit: '<path d="M5 19l1-4L16 5l3 3L9 18z"/><path d="M14 7l3 3"/>',
+  send: '<path d="M20 4L10.5 13.500M20 4l-6 16-3.500-6.500L4 10z"/>',
   save: '<path d="M5 12.5l4.5 4.5L19 7"/>',
   refresh: '<path d="M19 12a7 7 0 1 1-2-5l2 2M19 4v5h-5"/>',
   update: '<path d="M12 19V8M7 12l5-5 5 5M5 4h14"/>',

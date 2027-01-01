@@ -12,7 +12,11 @@ Works with one server, two servers, or more.
 [English](README.md) · [فارسی](README.fa.md)
 
 [![test](https://github.com/Alirewa/Alirewa-VPN/actions/workflows/test.yml/badge.svg)](https://github.com/Alirewa/Alirewa-VPN/actions/workflows/test.yml)
+![stable](https://img.shields.io/badge/stable-0.5.0-0e7c7b)
+![Ubuntu 24](https://img.shields.io/badge/Ubuntu-24-0e7c7b)
 [![MIT license](https://img.shields.io/badge/license-MIT-0e7c7b)](LICENSE)
+
+[Install](#install) · [Telegram bot](#telegram-bot) · [Heavy filtering](#when-filtering-gets-heavy) · [Commands](#everyday-use) · [Questions](#common-questions)
 
 </div>
 
@@ -24,21 +28,30 @@ You have a server, and you want your family and a few friends to get online with
 
 It was built for a small group, where staying connected matters more than having a hundred switches.
 
+```text
+phone  →  Iran server  →  tunnel with up to 8 paths  →  server abroad  →  free internet
+   └──────────────  or directly, one click away  ──────────────┘
+```
+
+<p align="center"><img src="docs/phone.png" width="820" alt="Status, users and the page of one user, on a phone"></p>
+
 ## What you get
 
 **For your users**
 
-- One link per user. It opens a simple page with the data and days left, install links and an "Add to app" button.
-- A subscription link that shows the remaining data and days right inside the app.
+- One link per user. It opens a simple page: data and days left, the subscription link, every config with its own copy button and QR code, and the apps for their device with an Import button.
+- The remaining data and days right inside the VPN app, always on the first line: `🌐 account Traffic: 26.1G | 30 days`.
+- A spare subscription link on the domain of the foreign server, for when the first one does not open.
 - Direct downloads of v2rayNG, v2rayN, Hiddify and others. The panel reads the newest stable version from each official GitHub page, so links don't go stale.
 
 **For you**
 
-- See who is online now, from which address and on which server.
+- See who is online now, from which address and on which server. That and the load of each server update live, without a refresh.
 - A device limit for every user. The default is 2, and a third device is cut off until a place is free.
 - Data and day limits, days that start counting at the first connection, and data that renews every 30 days. All of it is set in one small window when you create a user.
 - Your own name on every config, from a template like `@Alirewa - {user}`.
 - A traffic counter for each server, for the last 30 days. For the Iran server it also shows how much of the free monthly traffic is left and warns you before it runs out.
+- **[Telegram bot](#telegram-bot)** for your users and for you.
 - **Activity log, per user and off by default.** See which sites and addresses a user opens. It is kept for a week on your own servers, and the user's page says that it is on.
 - Servers show up with their country and flag, detected from their IP.
 - Adding or changing a user disconnects nobody else.
@@ -47,7 +60,7 @@ It was built for a small group, where staying connected matters more than having
 **For the connection**
 
 - Reality, Hysteria2, WireGuard, Shadowsocks and WebSocket, all ready after the install.
-- Four tunnel paths, and three more over IPv6 when both servers have it. Each one is checked every 15 seconds and a healthy one takes over when one is blocked.
+- Four tunnel paths, and the same four over IPv6 when both servers have it. Each one is checked every 15 seconds and a healthy one takes over when one is blocked.
 - **Plan B in one click.** Move everyone between the Iran server and a direct connection, with a test result next to each way. User links stay the same.
 - **Change a server's IP whenever you need to.** The servers find the new address and reconnect on their own.
 - A real test: the panel opens YouTube, Telegram, Instagram and X through every protocol and shows you what worked.
@@ -138,8 +151,8 @@ bash alirewa/install.sh
 
 1. Open the panel link. The status page should say the tunnel is connected.
 2. Go to **Users**. The user `me` is already there.
-3. Press **Copy user link** and open it on your phone.
-4. Install one of the apps and press **Add to app**.
+3. Press **Links**, copy the user page and open it on your phone.
+4. Install one of the apps and press **Import**.
 
 ## Apps
 
@@ -159,6 +172,42 @@ There are three ways to connect:
 <p align="center"><img src="docs/users.png" alt="Users page with online devices, data and days left"></p>
 <p align="center"><img src="docs/details.png" alt="One user: limits, connected devices and configs for every protocol"></p>
 
+## Telegram bot
+
+On the **foreign server**, type `Alirewa` and choose `create TGBOT`. It asks for two things:
+
+1. The bot token. [@BotFather](https://t.me/BotFather) gives you one with `/newbot`.
+2. Your numeric Telegram ID. [@userinfobot](https://t.me/userinfobot) shows it. Several admins are separated with commas.
+
+| Who | What they can do |
+| --- | --- |
+| A user | Sends the subscription link once. After that the bot shows data, days and links, and warns before either runs out |
+| You | Press `/start` for the admin menu: users and their limits, servers, protocols, the tunnel, tests, activity and announcements |
+
+When to warn, and announcements to everyone, are also in the panel under **Settings**. Domains, websites, the password and backups stay in the panel only. To remove the bot: `Alirewa tgbot off`.
+
+Treat the bot token like a password. It is kept on the foreign server and the panel never shows it.
+
+## When filtering gets heavy
+
+What counts is how the two servers reach each other, because users only ever connect to an address inside Iran. The tunnel has four kinds of path, and a broken one is replaced on its own:
+
+| Path | Looks like | Helps when |
+| --- | --- | --- |
+| Reality, TCP | A normal visit to a well-known website | The everyday choice |
+| XHTTP over Reality, TCP | Ordinary web requests | Long connections get cut or slowed |
+| Hysteria2, UDP | HTTP/3 | The line loses packets |
+| Reverse, TCP | An HTTPS visitor **from abroad to Iran** | The Iran server may not open connections to the outside |
+
+To be ready for bad days:
+
+1. **Turn on IPv6 on both servers.** All four paths get a second copy, and a blocked IPv4 address often still works over IPv6.
+2. **Use a domain for both servers**, so you can change an IP without touching user links.
+3. **Add a second foreign server** from another provider. It joins as a spare.
+4. Leave the tunnel on **Automatic**.
+
+If the country cuts the international internet completely, no tunnel works.
+
 ## Everyday use
 
 Updates, restarts, domains, websites, backups and logs are all in the panel under **Settings**. You shouldn't need the terminal.
@@ -173,6 +222,7 @@ If the panel won't open or you forgot the password, type `Alirewa` on the server
 | `Alirewa test` | Tests the tunnel and every protocol |
 | `Alirewa route direct` | Plan B: everyone connects directly. Also `iran` or `both` |
 | `Alirewa update` | Updates to the newest version |
+| `Alirewa tgbot` | Creates the Telegram bot, on the foreign server |
 | `Alirewa backup` | Saves users, keys and settings |
 | `Alirewa restore FILE` | Brings a backup back |
 | `Alirewa uninstall` | Removes it, after taking a backup |
@@ -198,7 +248,7 @@ To switch, open **Tunnel** and pick a way under **Which way do users connect?**
 
 No link changes. Apps pick up the new list when they update the subscription. Look at the test result first: direct only helps while the foreign IP is reachable from Iran.
 
-If the Iran server is off completely, its panel and links don't open either. Switch from the foreign panel, and give your users the **spare link** from the user's details. It is the same subscription on the foreign domain.
+If the Iran server is off completely, its panel and links don't open either. Switch from the foreign panel, and give your users the **spare link**, which is on their page and under **Links**. It is the same subscription on the foreign domain.
 
 ## Changing a server's IP
 
@@ -216,6 +266,9 @@ The simplest fix is a new IP, see [above](#changing-a-servers-ip). Or put the fo
 
 **How do I add a second foreign server?**
 Install it with the tunnel option as usual, then paste its token in the **Tunnel** tab.
+
+**The subscription link gives an error for some people.**
+First check the domain from abroad, for example with [dnschecker.org](https://dnschecker.org). Some DNS providers in Iran answer differently outside the country. Then try the spare link: a phone that is abroad may reach the foreign server when it can't reach the Iran one.
 
 **What counts as one device?**
 One network address. Two phones on the same Wi-Fi look like one device to the server, so the limit can't tell them apart.
@@ -250,6 +303,10 @@ No. No tunnel can, because nothing leaves the country. The Iran panel itself sta
 ## Contributing
 
 Found a bug or missing something? [Open an issue](https://github.com/Alirewa/Alirewa-VPN/issues). Please remove your IPs, domains and tokens first. If the project helps you, a star helps others find it.
+
+## Developer
+
+Designed and developed by **[Alirewa](https://github.com/Alirewa)**.
 
 ## License
 

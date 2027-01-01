@@ -56,10 +56,10 @@ theirs, their_entry, their_id = copy.deepcopy(P.view()), P.entry(), P.my_id()
 build(role, hosts[role])
 P.state["people"] = []
 P.state["domain"], P.live["cert"] = "ir.example.com", True
-P.add_person("me", apply=False, quota=30 * 10 ** 9, expires=int(time.time()) + 30 * 86400 - 60)
+P.add_person("me", apply=False, quota=30 * P.GB, expires=int(time.time()) + 30 * 86400 - 60)
 P.state["people"][0].update(down=int(4.2e9), seen=int(time.time()) - 20)
 day = lambda d: int(time.time()) + d * 86400 - 60
-P.add_person("سارا", apply=False, quota=50 * 10 ** 9, expires=day(2))
+P.add_person("سارا", apply=False, quota=50 * P.GB, expires=day(2))
 P.state["people"][1].update(down=int(4.66e10), up=int(1.1e9), seen=int(time.time()) - 7200)
 P.add_person("Ali", apply=False)
 P.state["people"][2]["on"] = False
@@ -102,4 +102,9 @@ P.state["label"] = {"text": "@Alirewa - {user}", "at": 1}
 P.save()
 P.qr_svg = lambda t: b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M1 1h3v3H1zM5 1h3v3H5zM1 5h3v3H1z"/></svg>'
 if __name__ == "__main__":
+    B = P.load_bot()
+    B.P = P
+    B.load()
+    B.conf.update(token="1:x", name="alirewa_sample_bot", admins=[1], chats={"1": {"lang": "fa", "links": {me["id"]: {"data": 0, "time": 0}}}})
+    P.peers[their_id]["view"].update(bot=B.view(), trusted=True)
     P.ThreadingHTTPServer(("127.0.0.1", P.PANEL), P.Handler).serve_forever()

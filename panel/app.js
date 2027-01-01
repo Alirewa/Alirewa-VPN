@@ -31,7 +31,7 @@ const ms = x => `<span class="num">${n(x)} ${L('میلی‌ثانیه', 'ms')}</
 function size(b) {
   const u = L(['بایت', 'کیلوبایت', 'مگابایت', 'گیگابایت', 'ترابایت'], ['B', 'KB', 'MB', 'GB', 'TB']);
   let i = 0;
-  while (b >= 1000 && i < 4) { b /= 1000; i++; }
+  while (b >= 1000 && i < 4) { b /= 1024; i++; } // GB as phones and VPN apps count it
   return n(b, i < 2 ? 0 : 1) + ' ' + u[i];
 }
 function span(sec) {
@@ -43,8 +43,13 @@ const ago = t => span(Date.now() / 1000 - t) + L(' پیش', ' ago');
 const MARK = '<svg viewBox="0 0 28 20" aria-hidden="true"><path d="M5 15C9 15 9 5 14 5s5 10 9 10" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="4" cy="15" r="4" fill="currentColor"/><circle cx="24" cy="15" r="4" fill="currentColor"/></svg>';
 const brand = `<p class="brand">${MARK}<bdi>AlirewaPanel</bdi></p>`;
 const mark = (ok, text) => `<span class="mark ${ok ? 'ok' : 'bad'}">${icon(ok ? 'yes' : 'no')}${text}</span>`;
-const tools = () => `<button type="button" data-tool="lang">${icon('lang')}<span>${L('English', 'فارسی')}</span></button>
-  <button type="button" data-tool="theme">${icon('theme')}<span>${document.documentElement.dataset.theme === 'dark' ? L('تم روشن', 'Light theme') : L('تم تیره', 'Dark theme')}</span></button>`;
+const themeTool = () => { const t = document.documentElement.dataset.theme === 'dark' ? L('تم روشن', 'Light theme') : L('تم تیره', 'Dark theme'); return `<button type="button" data-tool="theme" title="${t}" aria-label="${t}">${icon('theme')}</button>`; };
+const tools = () => `<div class="prefs"><button type="button" data-tool="lang" lang="${L('en', 'fa')}">${icon('lang')}<span>${L('English', 'فارسی')}</span></button>${themeTool()}</div>`;
+function speak(to) {
+  lang = to;
+  document.documentElement.lang = lang;
+  document.documentElement.dir = L('rtl', 'ltr');
+}
 
 // ---------------------------------------------------------------- talking to the server
 function say(text) {
@@ -79,11 +84,12 @@ function login() {
   $('#app').hidden = true;
   const box = $('#login');
   box.hidden = false;
+  speak('en'); // the language of the panel comes back after signing in
   box.innerHTML = `<form class="card" id="login-form">${brand}<h1>${L('ورود به پنل', 'Sign in')}</h1>
     <div class="field"><label for="user">${L('نام کاربری', 'Username')}</label><input id="user" name="user" dir="ltr" autocomplete="username" autocapitalize="none" required></div>
     <div class="field"><label for="pw">${L('رمز عبور', 'Password')}</label><input id="pw" name="password" type="password" dir="ltr" autocomplete="current-password" required></div>
     <p class="error" role="alert" hidden></p><button class="btn btn--primary">${L('ورود', 'Sign in')}</button>
-    <p class="small">${L('رمز یادت رفته؟ روی سرور بزن', 'Forgot it? On the server, run')} <bdi><code>Alirewa reset</code></bdi></p></form><div class="tools">${tools()}</div>`;
+    </form><div class="tools"><div class="prefs">${themeTool()}</div></div>`;
   $('#user').focus();
 }
 async function refresh() {
@@ -97,7 +103,7 @@ async function refresh() {
   }
   $('#login').hidden = true;
   $('#app').hidden = false;
-  if (!document.activeElement.matches('input') && !dirty) draw(); // never redraw under typing
+  if (!document.activeElement.matches('input, textarea') && !dirty) draw(); // never redraw under typing
 }
 
 // ---------------------------------------------------------------- pieces
@@ -165,14 +171,14 @@ function routeLine() {
   const stop = (i, a, b, cls = '') => `<div class="stop ${cls}"><span>${icon(i)}</span><strong>${a}</strong><small class="small">${b}</small></div>`;
   const wire = (cls = '', text = '') => `<div class="wire ${cls}"><span>${text}</span></div>`;
   let h = stop('phone', L('کاربران', 'Users'), count ? n(count) + L(' نفر وصل', ' online') : young(15) ? sk() : L('کسی وصل نیست', 'nobody online'), count ? 'stop--on' : '');
-  if (!ir || data.route === 'direct') return `<div class="route">${h}${wire('wire--on')}${stop('server', title(out[0]), ltr(out[0].host), 'stop--on')}${wire('wire--on')}${stop('globe', L('اینترنت', 'Internet'), L('آزاد', 'open'), 'stop--on')}</div>`;
+  if (!ir || data.route === 'direct') return `<div class="route">${h}${wire('wire--on')}${stop('server', title(out[0]), ltr(out[0].host), 'stop--on')}${wire('wire--on')}${stop('globe', L('اینترنت آزاد', 'Freedom'), L('باز', 'open'), 'stop--on')}</div>`;
   const t = known(ir) ? ir.tunnel : null, live = ir.online && t, wait = waiting(ir) || (live && !t.checked);
   h += wire(live ? 'wire--on' : wait ? 'wire--wait' : 'wire--off') + stop('server', title(ir), ltr(ir.host), live ? 'stop--on' : wait ? '' : 'stop--off');
   if (live && (t.exit === 'direct' || !t.servers.length)) return `<div class="route">${h}${wire('wire--on')}${stop('globe', L('اینترنت ایران', 'Iranian internet'), L('فیلترشده', 'filtered'))}</div>`;
   const p = live && t.exit_ip ? best(t) : null, good = live && t.exit_ip;
   const end = (good && out.find(s => p && s.id === p.server)) || out[0] || { host: t ? t.servers[0].ip : '' };
-  if (wait) return `<div class="route" aria-busy="true">${h}${wire('wire--wait', L('در حال بررسی', 'checking'))}${stop('server', end.id ? title(end) : L('خارج', 'Foreign'), ltr(end.host))}${wire('wire--wait')}${stop('globe', L('اینترنت', 'Internet'), sk())}</div>`;
-  return `<div class="route">${h}${wire(good ? 'wire--on' : 'wire--off', p ? `${method(p.method)}${p.ms ? L('، ', ', ') + ms(p.ms) : ''}` : good ? '' : L('قطع', 'down'))}${stop('server', end.id ? title(end) : L('خارج', 'Foreign'), ltr(end.host), good || data.me !== 'iran' ? 'stop--on' : '')}${wire(good ? 'wire--on' : 'wire--off')}${stop('globe', L('اینترنت', 'Internet'), good ? L('آزاد', 'open') : L('قطع', 'down'), good ? 'stop--on' : 'stop--off')}</div>`;
+  if (wait) return `<div class="route" aria-busy="true">${h}${wire('wire--wait', L('در حال بررسی', 'checking'))}${stop('server', end.id ? title(end) : L('خارج', 'Foreign'), ltr(end.host))}${wire('wire--wait')}${stop('globe', L('اینترنت آزاد', 'Freedom'), sk())}</div>`;
+  return `<div class="route">${h}${wire(good ? 'wire--on' : 'wire--off', p ? `${method(p.method)}${p.ms ? L('، ', ', ') + ms(p.ms) : ''}` : good ? '' : L('قطع', 'down'))}${stop('server', end.id ? title(end) : L('خارج', 'Foreign'), ltr(end.host), good || data.me !== 'iran' ? 'stop--on' : '')}${wire(good ? 'wire--on' : 'wire--off')}${stop('globe', L('اینترنت آزاد', 'Freedom'), good ? L('باز', 'open') : L('قطع', 'down'), good ? 'stop--on' : 'stop--off')}</div>${p ? `<p class="route-note small">${L('مسیر فعال: ', 'Active path: ')}${method(p.method)}${p.ms ? L('، ', ', ') + ms(p.ms) : ''}</p>` : ''}`;
 }
 function gauge(label, pct, extra) {
   if (pct === null) return `<div class="gauge" aria-busy="true"><span class="sk sk--ring" aria-hidden="true"></span><strong>${label}</strong>${sk()}</div>`;
@@ -185,7 +191,7 @@ function gauge(label, pct, extra) {
 function month(s) {
   const m = s.traffic && s.traffic.month;
   if (!m || (!m.free && s.role !== 'iran')) return null;
-  const at = d => Date.parse(d) / 1000, now = Date.now() / 1000, all = m.free * 1e9, days = (now - at(m.from > m.since ? m.from : m.since)) / 86400;
+  const at = d => Date.parse(d) / 1000, now = Date.now() / 1000, all = m.free * 2 ** 30, days = (now - at(m.from > m.since ? m.from : m.since)) / 86400;
   return { ...m, all, part: all ? m.in / all : 0, left: Math.max(1, Math.ceil((at(m.until) - now) / 86400)), ahead: days >= 2 ? m.in + m.in / days * (at(m.until) - now) / 86400 : null, late: m.from > m.since };
 }
 const DAY = () => new Intl.DateTimeFormat(L('fa-IR-u-ca-persian', 'en-GB'), { day: 'numeric', month: 'long', timeZone: 'UTC' });
@@ -206,8 +212,8 @@ function serverCard(s) {
   if (waiting(s)) return `<section class="card" aria-busy="true">${head}<div class="gauges">${gauge(L('پردازنده', 'CPU'), null)}${gauge(L('رم', 'RAM'), null)}${gauge(L('دیسک', 'Disk'), null)}</div>${sk('wide')}${sk('wide')}</section>`;
   if (!known(s) || !s.online) return `<section class="card">${head}${away(s)}</section>`;
   const m = s.machine, cold = m.ready === false, count = Object.values(s.usage).filter(u => u.online).length;
-  return `<section class="card">${head}<div class="gauges">${gauge(L('پردازنده', 'CPU'), cold ? null : m.cpu || 0, L('روشن از ', 'up ') + span(m.uptime || 60))}${gauge(L('رم', 'RAM'), m.ram || 0, size(m.ram_total || 0))}${gauge(L('دیسک', 'Disk'), m.disk || 0, size(m.disk_total || 0))}</div>
-    <dl class="facts"><div><dt>${L('دریافت در ثانیه', 'Download')}</dt><dd class="num">${cold ? sk() : size(m.rx || 0) + L('', '/s')}</dd></div><div><dt>${L('ارسال در ثانیه', 'Upload')}</dt><dd class="num">${cold ? sk() : size(m.tx || 0) + L('', '/s')}</dd></div><div><dt>${L('وصل به این سرور', 'Connected here')}</dt><dd class="num">${n(count)}${L(' نفر', '')}</dd></div>${s.traffic ? `<div><dt>${L('دریافت ۳۰ روز', 'Received, 30 days')}</dt><dd class="num">${size(s.traffic.in)}</dd></div><div><dt>${L('ارسال ۳۰ روز', 'Sent, 30 days')}</dt><dd class="num">${size(s.traffic.out)}</dd></div>` : ''}</dl>${quota(s)}</section>`;
+  return `<section class="card">${head}<div class="gauges" data-live="load-${esc(s.id)}">${gauge(L('پردازنده', 'CPU'), cold ? null : m.cpu || 0, L('روشن از ', 'up ') + span(m.uptime || 60))}${gauge(L('رم', 'RAM'), m.ram || 0, size(m.ram_total || 0))}${gauge(L('دیسک', 'Disk'), m.disk || 0, size(m.disk_total || 0))}</div>
+    <dl class="facts" data-live="net-${esc(s.id)}"><div><dt>${L('دریافت در ثانیه', 'Download')}</dt><dd class="num">${cold ? sk() : size(m.rx || 0) + L('', '/s')}</dd></div><div><dt>${L('ارسال در ثانیه', 'Upload')}</dt><dd class="num">${cold ? sk() : size(m.tx || 0) + L('', '/s')}</dd></div><div><dt>${L('وصل به این سرور', 'Connected here')}</dt><dd class="num">${n(count)}${L(' نفر', '')}</dd></div>${s.traffic ? `<div><dt>${L('دریافت ۳۰ روز', 'Received, 30 days')}</dt><dd class="num">${size(s.traffic.in)}</dd></div><div><dt>${L('ارسال ۳۰ روز', 'Sent, 30 days')}</dt><dd class="num">${size(s.traffic.out)}</dd></div>` : ''}</dl>${quota(s)}</section>`;
 }
 function siteTest() {
   const s = iran() && known(iran()) && iran().online && iran().test.at ? iran() : data.servers.find(x => x.id === data.me), t = s.test;
@@ -225,7 +231,7 @@ const limitFields = (id, p) => {
   const left = !p ? '' : p.wait || (p.expires ? Math.max(0, Math.ceil((p.expires - Date.now() / 1000) / 86400)) : '');
   const field = (key, label, value, mode, quick) => `<div class="field field--short"><label for="${key}${id}">${label}</label><input id="${key}${id}" name="${key}" dir="ltr" inputmode="${mode}" autocomplete="off" placeholder="${L('نامحدود', 'Unlimited')}" value="${value}">${p ? '' : `<div class="quick">${quick.map(x => `<button type="button" data-fill="${key}${id}" data-value="${x}">${x ? n(x) : '∞'}</button>`).join('')}</div>`}</div>`;
   const check = (key, on, label) => `<label><input type="checkbox" name="${key}" value="1"${on ? ' checked' : ''}>${label}</label>`;
-  return `<div class="limits">${field('gb', L('حجم (گیگ)', 'Data (GB)'), p && p.quota ? p.quota / 1e9 : '', 'decimal', [10, 30, 50, 0])}${field('days', L('مدت (روز)', 'Days'), left, 'numeric', [7, 30, 90, 0])}${field('devices', L('تعداد دستگاه', 'Devices'), p ? p.limit || '' : 2, 'numeric', [1, 2, 3, 0])}</div>
+  return `<div class="limits">${field('gb', L('حجم (گیگ)', 'Data (GB)'), p && p.quota ? +(p.quota / 2 ** 30).toFixed(3) : '', 'decimal', [10, 30, 50, 0])}${field('days', L('مدت (روز)', 'Days'), left, 'numeric', [7, 30, 90, 0])}${field('devices', L('تعداد دستگاه', 'Devices'), p ? p.limit || '' : 2, 'numeric', [1, 2, 3, 0])}</div>
     <div class="checks">${check('wait', p && p.wait, L('روزها از اولین اتصال حساب بشه', 'Count the days from the first connection'))}${check('monthly', p && p.monthly, L('حجم هر ۳۰ روز از نو شروع بشه', 'Renew the data every 30 days'))}</div>`;
 };
 // New user: a popup of its own, so the refresh of the page behind it never touches what is typed.
@@ -260,7 +266,8 @@ function askLinks(p) {
   const every = p.groups.flatMap(g => g.links).filter(l => l.key !== 'wireguard').map(l => l.text).join('\n');
   ask(L('لینک‌های ', 'Links of ') + `<bdi>${esc(p.name)}</bdi>`, `<ul class="lines">
     ${line('users', L('صفحهٔ کاربر', 'User page'), L('همین رو براش بفرست؛ همه‌چیز توشه', 'Send this one, it has everything'), page)}
-    ${sub ? line('link', L('لینک اشتراک', 'Subscription link'), L('همهٔ سرورها یکجا توی برنامه', 'Every server at once in the app'), sub, 'sub/sub') : ''}</ul>
+    ${sub ? line('link', L('لینک اشتراک', 'Subscription link'), L('همهٔ سرورها یکجا توی برنامه', 'Every server at once in the app'), sub, 'sub/sub') : ''}
+    ${sub ? data.servers.filter(s => s !== trusted && known(s) && s.domain && (s.trusted ?? s.cert)).map(s => line('link', L('لینک اشتراک زاپاس', 'Spare subscription link'), L('اگه بالایی باز نشد، روی ', 'If the first does not open, on ') + title(s), s.pages + p.token + '/sub')).join('') : ''}</ul>
     ${p.groups.map((g, i) => `<section class="stack stack--wide"><div class="head"><h3>${g.from === 'iran' ? L('از طریق ایران', 'Through Iran') : L('مستقیم به ', 'Direct to ') + titleOf(g.from)}</h3>${i || !every ? '' : `<button type="button" class="btn btn--quiet" data-act="copy" data-text="${esc(every)}">${icon('copy')}${L('کپی همهٔ کانفیگ‌ها', 'Copy all configs')}</button>`}</div>
       <ul class="lines">${g.links.map(l => line(l.key, NAME[l.key], ltr(data.ports[l.key].net.toUpperCase() + ' ' + data.ports[l.key].port), l.text, `${g.from}/${l.key}`)).join('')}</ul></section>`).join('')}`);
   question.className = 'popup';
@@ -269,7 +276,7 @@ function askLinks(p) {
 const APP_OF = [['Instagram', /(^|\.)(instagram\.com|cdninstagram\.com|ig\.me)$/], ['YouTube', /(^|\.)(youtube\.com|googlevideo\.com|ytimg\.com|youtu\.be|youtubei\.googleapis\.com|ggpht\.com)$/],
   ['Telegram', /(^|\.)(telegram\.org|t\.me|telegram\.me|telegra\.ph|telesco\.pe)$|^149\.154\.1[67]\d\.|^91\.108\.|^95\.161\.(6[4-9]|7\d)\.|^2001:(67c:4e8|b28:f23)/], ['WhatsApp', /(^|\.)whatsapp\.(com|net)$/], ['Facebook', /(^|\.)(facebook\.com|fbcdn\.net|facebook\.net|messenger\.com)$/],
   ['X', /(^|\.)(x\.com|twitter\.com|twimg\.com|t\.co)$/], ['TikTok', /(^|\.)(tiktok(cdn|v)?(-\w+)?\.com|byteoversea\.com|ibytedtos\.com)$/], ['Spotify', /(^|\.)(spotify\.com|scdn\.co|spotifycdn\.com)$/], ['Netflix', /(^|\.)(netflix\.com|nflxvideo\.net|nflximg\.net|nflxso\.net)$/],
-  ['ChatGPT', /(^|\.)(openai\.com|chatgpt\.com|oaistatic\.com|oaiusercontent\.com)$/], ['Claude', /(^|\.)(claude\.ai|anthropic\.com|claude\.com)$/], ['GitHub', /(^|\.)(github\.com|githubusercontent\.com|githubassets\.com|ghcr\.io)$/], ['Discord', /(^|\.)discord(app)?\.(com|net|gg|media)$/],
+  ['ChatGPT', /(^|\.)(openai\.com|chatgpt\.com|oaistatic\.com|oaiusercontent\.com)$/], ['GitHub', /(^|\.)(github\.com|githubusercontent\.com|githubassets\.com|ghcr\.io)$/], ['Discord', /(^|\.)discord(app)?\.(com|net|gg|media)$/],
   ['Steam', /(^|\.)(steampowered\.com|steamcommunity\.com|steamstatic\.com|steamcontent\.com|steamserver\.net)$/], ['LinkedIn', /(^|\.)(linkedin\.com|licdn\.com)$/], ['Reddit', /(^|\.)(reddit\.com|redd\.it|redditmedia\.com|redditstatic\.com)$/], ['Microsoft', /(^|\.)(microsoft\.com|windows\.com|windowsupdate\.com|office\.(com|net)|office365\.com|live\.com|msn\.com|bing\.com|skype\.com|azureedge\.net|msftconnecttest\.com|visualstudio\.com)$/],
   ['Apple', /(^|\.)(apple\.com|icloud\.com|mzstatic\.com|apple-dns\.net|aaplimg\.com|icloud-content\.com)$/], ['Google', /(^|\.)(google(\.com?)?\.\w+|googleapis\.com|gstatic\.com|googleusercontent\.com|gvt\d\.com|android\.com|google-analytics\.com|googletagmanager\.com|doubleclick\.net|googlesyndication\.com|app-measurement\.com)$/]];
 const appOf = host => (APP_OF.find(([, rx]) => rx.test(host)) || [''])[0];
@@ -333,11 +340,10 @@ const taken = name => data.people.some(p => sameName(p.name) === sameName(name))
 const configName = (text, user) => (text + (text.includes('{server}') ? '' : ' {server}') + (text.includes('{protocol}') ? '' : ' {protocol}')).replace(/\{(user|server|protocol)\}/g, (_, k) => ({ user, server: data.servers.length > 1 ? (iran() ? 'Iran' : foreign()[0].place ? foreign()[0].place[1] : 'Direct') : '', protocol: 'Reality' })[k]).replace(/\s+/g, ' ').trim();
 function newUser() {
   popup.innerHTML = `<form class="popup-in" data-form="people/add"><div class="head"><h2 id="popup-title">${L('کاربر جدید', 'New user')}</h2>${closer()}</div>
-    <div class="field"><button type="button" class="ibtn" data-close aria-label="${L('بستن', 'Close')}" title="${L('بستن', 'Close')}">${icon('close')}</button></div>
     <div class="field"><label for="name">${L('اسم', 'Name')}</label><input id="name" name="name" maxlength="40" autocomplete="off" required aria-describedby="name-note"><p class="small" id="name-note" aria-live="polite"></p></div>
-    <fieldset><legend>${L('محدودیت‌ها', 'Limits')}</legend>${limitFields('new')}<p class="small">${L('هر کدوم رو خالی بذاری، نامحدود می‌شه.', 'Leave any of them empty for no limit.')}</p></fieldset>
+    <fieldset><legend class="hide">${L('محدودیت‌ها', 'Limits')}</legend>${limitFields('new')}</fieldset>
     <p class="error bad" role="alert" hidden></p><div class="actions"><button class="btn btn--primary">${icon('plus')}${L('ساختن کاربر', 'Create user')}</button><button type="button" class="btn btn--quiet" data-close>${L('انصراف', 'Cancel')}</button></div></form>`;
-  popup.className = 'popup';
+  popup.className = 'popup popup--form';
   nameNote();
   popup.showModal();
   $('#name').focus();
@@ -358,8 +364,8 @@ popup.addEventListener('click', e => {
 // Everyone who is connected right now, on any server.
 function onlineStrip() {
   const on = data.people.filter(p => sum(p.id).online), wait = !on.length && young(15), name = L('کاربرهای آنلاین', 'Online users');
-  if (wait) return `<section class="online" aria-label="${name}" aria-busy="true"><h2>${L('کی وصله؟', 'Who is online?')}</h2>${sk('wide')}</section>`;
-  return `<section class="online" aria-label="${name}"><h2>${on.length ? n(on.length) + L(' نفر الان وصله', ' online now') : L('الان کسی وصل نیست', 'Nobody is online now')}</h2>${on.length ? `<ul>${on.map((p, i) => `<li><a href="#users">${avatar(p, true)}<bdi>${esc(p.name)}</bdi><span class="small num">(${devices(Math.max(1, p.devices.filter(d => d.ok).length))})</span></a>${i < on.length - 1 ? L('،', ',') : ''}</li>`).join('')}</ul>` : ''}</section>`;
+  if (wait) return `<section class="online" data-live="online" aria-label="${name}" aria-busy="true"><h2>${L('کی وصله؟', 'Who is online?')}</h2>${sk('wide')}</section>`;
+  return `<section class="online" data-live="online" aria-label="${name}"><h2>${on.length ? n(on.length) + L(' نفر الان وصله', ' online now') : L('الان کسی وصل نیست', 'Nobody is online now')}</h2>${on.length ? `<ul>${on.map((p, i) => `<li><a href="#users">${avatar(p, true)}<bdi>${esc(p.name)}</bdi><span class="small num">(${devices(Math.max(1, p.devices.filter(d => d.ok).length))})</span></a>${i < on.length - 1 ? L('،', ',') : ''}</li>`).join('')}</ul>` : ''}</section>`;
 }
 const SCREENS = {
   overview() {
@@ -385,8 +391,8 @@ const SCREENS = {
       const time = left === null ? `<div class="left"><strong>${L('نامحدود', 'Unlimited')}</strong></div>` : `<div class="left"><strong class="${left <= 3 ? 'bad' : ''}">${n(left)}${L(' روز', left === 1 ? ' day' : ' days')}</strong></div><span class="small">${p.wait ? L('از اولین اتصال', 'from the first connection') : L('تا ', 'until ') + DATE.format(new Date(p.expires * 1000))}</span>`;
       const qr = (id, label, text) => tool('qr', L('کد QR', 'QR code'), `data-act="qr" data-src="api/qr/${id}.svg" data-label="${esc(label)}" data-text="${esc(text)}" aria-haspopup="dialog"`);
       const buttons = `<button class="btn" data-act="links" data-id="${p.id}" aria-haspopup="dialog"${p.on ? '' : ' disabled'}>${icon('link')}${L('لینک‌ها', 'Links')}</button>${tool('log', L('فعالیت ', 'Activity of ') + esc(p.name), `data-act="activity" data-id="${p.id}" aria-haspopup="dialog"`)}${tool('trash', L('حذف', 'Delete'), `data-act="ask" data-what="delete" data-id="${p.id}" aria-haspopup="dialog"`)}${tool('details', `${L('جزئیات', 'Details')} ${esc(p.name)}`, `data-act="details" data-id="${p.id}" aria-haspopup="dialog"`)}`;
-      const row = `<tr class="user${p.on ? '' : ' off'}"><th scope="row"><div class="who">${avatar(p, u.online)}<div class="stack"><h3><bdi>${esc(p.name)}</bdi></h3><span class="small">${state}</span></div></div></th>
-        <td class="num" data-label="${L('حجم', 'Data')}">${volume}</td><td class="num" data-label="${L('زمان', 'Time')}">${time}</td>
+      const row = `<tr class="user${p.on ? '' : ' off'}"><th scope="row"><div class="who" data-live="who-${p.id}">${avatar(p, u.online)}<div class="stack"><h3><bdi>${esc(p.name)}</bdi></h3><span class="small">${state}</span></div></div></th>
+        <td class="num" data-live="data-${p.id}" data-label="${L('حجم', 'Data')}">${volume}</td><td class="num" data-label="${L('زمان', 'Time')}">${time}</td>
         <td class="user-on"><button class="switch" role="switch" aria-checked="${p.on}" aria-label="${L('فعال بودن ', 'Enable ')}${esc(p.name)}" data-act="toggle" data-id="${p.id}"></button></td><td class="user-do"><div class="actions">${buttons}</div></td></tr>`;
       if (shown !== p.id) return row;
       const io = data.servers.filter(known).reduce((a, s) => { const x = s.usage[p.id]; return x ? [a[0] + x.down, a[1] + x.up] : a; }, [0, 0]);
@@ -405,11 +411,8 @@ const SCREENS = {
       return row;
     }).join('');
     const count = data.people.filter(p => sum(p.id).online).length;
-    const DEVICE = { android: ['phone', L('اندروید', 'Android')], ios: ['phone', L('آیفون', 'iPhone')], windows: ['computer', L('ویندوز', 'Windows')], mac: ['computer', L('مک', 'Mac')] };
     return `<div class="head"><div class="stack"><h1>${TITLES.users()}</h1><p class="small num">${n(data.people.length)}${L(' کاربر، ', data.people.length === 1 ? ' user, ' : ' users, ')}${n(count)}${L(' نفر وصل', ' online')}</p></div><button class="btn btn--primary" data-act="new-user" aria-haspopup="dialog">${icon('plus')}${L('کاربر جدید', 'New user')}</button></div>
-      ${rows ? `<section class="card card--table"><table class="users"><thead><tr><th scope="col">${L('کاربر', 'User')}</th><th scope="col">${L('حجم', 'Data')}</th><th scope="col">${L('زمان', 'Time')}</th><th scope="col">${L('فعال', 'Active')}</th><th scope="col"><span class="hide">${L('کارها', 'Actions')}</span></th></tr></thead><tbody>${rows}</tbody></table></section>` : `<section class="card"><p class="note">${L('هنوز کاربری نداری. با دکمهٔ «کاربر جدید» اولیش رو بساز.', 'No users yet. Create the first one with “New user”.')}</p></section>`}
-      <section class="card"><div class="stack"><h2>${L('با چه برنامه‌هایی کار می‌کنه؟', 'Compatible apps')}</h2><p class="note">${L('دانلود مستقیم آخرین نسخهٔ پایدار، که خودکار از صفحهٔ رسمی هر برنامه خونده می‌شه. همینا توی صفحهٔ کاربر هم هست.', 'Direct downloads of the newest stable version, read automatically from each official page. The user page has them too.')}</p></div>
-        <dl class="apps">${Object.entries(data.apps).map(([d, list]) => `<div><dt>${icon(DEVICE[d][0])}${DEVICE[d][1]}</dt><dd>${list.map(a => `<div class="client"><img class="app-icon" src="/assets/${esc(a.icon)}.png" width="40" height="40" alt="" loading="lazy"><div class="stack"><strong><bdi>${esc(a.name)}</bdi></strong>${a.version ? `<span class="small">${ltr(a.version)}</span>` : ''}</div>${a.links.map(([label, url]) => `<a class="ibtn${label ? ' ibtn--text' : ''}" href="${esc(url)}" rel="noreferrer" title="${L('دانلود ', 'Download ')}${esc(a.name)} ${esc(label)}" aria-label="${L('دانلود ', 'Download ')}${esc(a.name)} ${esc(label)}">${label ? `<bdi>${esc(label)}</bdi>` : icon('download')}</a>`).join('')}</div>`).join('')}</dd></div>`).join('')}</dl></section>`;
+      ${rows ? `<section class="card card--table"><table class="users"><thead><tr><th scope="col">${L('کاربر', 'User')}</th><th scope="col">${L('حجم', 'Data')}</th><th scope="col">${L('زمان', 'Time')}</th><th scope="col">${L('فعال', 'Active')}</th><th scope="col"><span class="hide">${L('کارها', 'Actions')}</span></th></tr></thead><tbody>${rows}</tbody></table></section>` : `<section class="card"><p class="note">${L('هنوز کاربری نداری. با دکمهٔ «کاربر جدید» اولیش رو بساز.', 'No users yet. Create the first one with “New user”.')}</p></section>`}`;
   },
   tunnel() {
     const ir = iran(), me = data.servers.find(s => s.id === data.me);
@@ -481,7 +484,12 @@ const SCREENS = {
       ${logs ? `<pre class="code code--log">${esc(logs)}</pre>` : ''}</section>`;
     const names = `<section class="card"><div class="stack"><h2>${L('اسم کانفیگ‌ها', 'Config names')}</h2><p class="note">${L('کانفیگ‌ها با این قالب توی برنامهٔ کاربر دیده می‌شن. {user} اسم کاربره و باید باشه. {server} و {protocol} رو هم می‌تونی هر جا خواستی بذاری؛ اگه نذاری آخر اسم میان.', 'How configs are called in the user\'s app. {user} is the name of the user and is required. Put {server} and {protocol} where you like, otherwise they go at the end.')}</p></div>
       <form class="form" data-form="label"><div class="field"><label for="label">${L('قالب اسم', 'Name template')}</label><input id="label" name="text" dir="ltr" maxlength="60" autocomplete="off" value="${esc(data.label)}" placeholder="@Alirewa - {user}" required></div><button class="btn">${L('ذخیره', 'Save')}</button>${error}</form><p class="small">${L('نمونه: ', 'Example: ')}<bdi id="label-show" dir="ltr">${esc(configName(data.label, sample()))}</bdi></p></section>`;
-    return `<div class="pair">${data.servers.map(card).join('')}</div>${sites}${names}
+    const home_ = data.servers.find(s => known(s) && s.bot), b = home_ && home_.bot, WRONG = { token: L('تلگرام توکن رو قبول نمی‌کنه. روی سرور خارج دوباره گزینهٔ create TGBOT رو بزن.', 'Telegram refuses the token. Run create TGBOT again on the foreign server.'), busy: L('یه برنامهٔ دیگه داره از همین ربات استفاده می‌کنه.', 'Another program is using this bot.'), offline: L('تلگرام الان جواب نمی‌ده.', 'Telegram does not answer now.') };
+    const robot = `<section class="card"><div class="stack"><h2>${L('ربات تلگرام', 'Telegram bot')}</h2><p class="note">${b ? `<a href="https://t.me/${esc(b.name)}" target="_blank" rel="noreferrer">${ltr('@' + b.name)}</a>${L('، ', ', ')}${n(b.users)}${L(' نفر وصل شدن', b.users === 1 ? ' person connected' : ' people connected')}` : L('کاربر لینک اشتراکش رو برای ربات می‌فرسته و حجم و روزش رو همیشه می‌بینه. تو هم پنل رو از تلگرام مدیریت می‌کنی.', 'Users send the bot their subscription link and always see what is left. You manage the panel from Telegram.')}</p></div>
+      ${b ? `${b.error ? `<p class="callout callout--warn">${WRONG[b.error] || ''}</p>` : ''}<form class="form" data-form="bot/set" data-server="${esc(home_.id)}"><div class="field field--short"><label for="bot-days">${L('هشدار، روز مونده', 'Warn at days left')}</label><input id="bot-days" name="days" dir="ltr" inputmode="numeric" autocomplete="off" value="${b.days}"></div><div class="field field--short"><label for="bot-percent">${L('هشدار، درصد حجم', 'Warn at % of data')}</label><input id="bot-percent" name="percent" dir="ltr" inputmode="numeric" autocomplete="off" value="${b.percent}"></div><button class="btn">${L('ذخیره', 'Save')}</button>${error}</form>
+        <form class="form form--tall" data-form="bot/say" data-server="${esc(home_.id)}"><div class="field"><label for="bot-text">${L('اطلاعیه برای همهٔ وصل‌شده‌ها', 'Announcement to everyone connected')}</label><textarea id="bot-text" name="text" rows="3" maxlength="2000" dir="auto" required></textarea></div><button class="btn">${L('فرستادن', 'Send')}</button>${error}</form>`
+        : `<p class="note">${L('روی سرور خارج بنویس ', 'On the foreign server, type ')}${ltr('Alirewa')}${L(' و گزینهٔ ', ' and choose ')}${ltr('create TGBOT')}${L(' رو بزن. توکن رو از ', '. Get the token from ')}${ltr('@BotFather')}${L(' بگیر.', '.')}</p>`}</section>`;
+    return `<div class="pair">${data.servers.map(card).join('')}</div>${sites}${foreign().length ? robot : ''}${names}
       <section class="card"><div class="stack"><h2>${L('ورود به پنل', 'Panel login')}</h2><p class="note">${data.servers.length > 1 ? L('برای همهٔ سرورها یکیه.', 'The same on every server.') : ''}</p></div><form class="form" data-form="password"><div class="field"><label for="u">${L('نام کاربری', 'Username')}</label><input id="u" name="user" dir="ltr" autocomplete="username" value="${esc(data.user)}" required></div><div class="field"><label for="old">${L('رمز فعلی', 'Current password')}</label><input id="old" name="old" type="password" dir="ltr" autocomplete="current-password" required></div><div class="field"><label for="new">${L('رمز جدید، حداقل ۱۰ کاراکتر', 'New password, 10 or more characters')}</label><input id="new" name="new" type="password" dir="ltr" autocomplete="new-password" minlength="10" required></div><button class="btn">${L('ذخیره', 'Save')}</button>${error}</form></section>${safety}`;
   },
 };
@@ -491,7 +499,7 @@ function draw() {
   dirty = false;
   details = '';
   const key = SCREENS[location.hash.slice(1)] ? location.hash.slice(1) : 'overview';
-  $('#side').innerHTML = `${brand}<nav class="nav" aria-label="${L('بخش‌ها', 'Sections')}">${Object.keys(SCREENS).map(k => `<a href="#${k}"${k === key ? ' aria-current="page"' : ''}>${icon(k)}${TITLES[k]()}</a>`).join('')}</nav><div class="tools">${tools()}<button type="button" data-tool="logout">${icon('out')}<span>${L('خروج', 'Sign out')}</span></button></div>`;
+  $('#side').innerHTML = `${brand}<nav class="nav" aria-label="${L('بخش‌ها', 'Sections')}">${Object.keys(SCREENS).map(k => `<a href="#${k}"${k === key ? ' aria-current="page"' : ''}>${icon(k)}${TITLES[k]()}</a>`).join('')}</nav><div class="tools">${tools()}<button type="button" data-tool="logout" class="bad">${icon('out')}<span>${L('خروج', 'Sign out')}</span></button></div>`;
   document.title = TITLES[key]() + ' | AlirewaPanel';
   if (failed) {
     view.innerHTML = `<section class="card"><h1>${L('پنل به سرور وصل نمی‌شه', 'The panel cannot reach the server')}</h1><p class="note">${esc(failed[lang])}</p><div class="actions"><button class="btn btn--primary" data-act="retry">${L('دوباره', 'Try again')}</button></div></section>`;
@@ -503,7 +511,7 @@ function draw() {
 }
 // Plain buttons get the icon of what they do.
 const ACT_ICON = { copy: 'copy', test: 'refresh', reset: 'refresh', token: 'key', scan: 'search', logs: 'log', delete: 'trash', 'site-delete': 'trash', 'server-remove': 'trash', forget: 'trash', retry: 'refresh' };
-const FORM_ICON = { 'people/add': 'plus', 'tunnel/add': 'plus', 'sites/add': 'plus', 'sites/upload': 'upload', restore: 'upload', domain: 'globe' };
+const FORM_ICON = { 'people/add': 'plus', 'tunnel/add': 'plus', 'sites/add': 'plus', 'sites/upload': 'upload', restore: 'upload', domain: 'globe', 'bot/say': 'send' };
 function decorate(view) {
   view.querySelectorAll('.btn[data-act]').forEach(b => addIcon(b, b.dataset.act === 'service' ? (b.dataset.do === 'update' ? 'update' : 'refresh') : ACT_ICON[b.dataset.act]));
   view.querySelectorAll('a.btn[download]').forEach(b => addIcon(b, 'download'));
@@ -603,7 +611,7 @@ document.addEventListener('submit', async e => {
   if (f.id === 'login-form') {
     const err = f.querySelector('.error');
     err.hidden = true;
-    try { await call('login', body); refresh(); } catch (x) { err.textContent = x.text[lang]; err.hidden = false; }
+    try { await call('login', body); speak(localStorage.lang || 'en'); refresh(); } catch (x) { err.textContent = x.text[lang]; err.hidden = false; }
     return;
   }
   if (f.dataset.id) body.id = f.dataset.id;
@@ -623,14 +631,36 @@ document.addEventListener('click', async e => {
   const root = document.documentElement;
   if (b.dataset.tool === 'logout') { await call('logout', {}).catch(() => {}); return login(); }
   if (b.dataset.tool === 'theme') root.dataset.theme = localStorage.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
-  else {
-    lang = localStorage.lang = lang === 'fa' ? 'en' : 'fa';
-    root.lang = lang;
-    root.dir = L('rtl', 'ltr');
-  }
+  else speak(localStorage.lang = lang === 'fa' ? 'en' : 'fa');
   $('#login').hidden ? draw() : login();
 });
 addEventListener('hashchange', () => { token = ''; draw(); scrollTo(0, 0); view.focus(); });
 draw();
 refresh();
-setInterval(() => { if (data && !document.hidden && !testing && !scanning) refresh(); }, 5000);
+const calm = () => data && !document.hidden && !testing && !scanning && !busy;
+setInterval(() => { if (calm()) refresh(); }, 15000);
+// Between two full refreshes only who is online and the load of the servers are asked for,
+// and only the pieces that changed are replaced. Nothing else on the page moves.
+async function beat() {
+  if (calm() && !failed) {
+    try {
+      const now = await call('live'), before = data;
+      if (calm() && before === data) {
+        now.servers.forEach(x => { const s = data.servers.find(y => y.id === x.id); if (s && known(s)) Object.assign(s, x); });
+        data.people.forEach(p => Object.assign(p, now.people[p.id]));
+        patch();
+      }
+    } catch { /* the full refresh says what is wrong */ }
+  }
+  setTimeout(beat, 2000);
+}
+function patch() {
+  const key = SCREENS[location.hash.slice(1)] ? location.hash.slice(1) : 'overview', fresh = document.createElement('template');
+  if (key !== 'overview' && key !== 'users') return;
+  fresh.innerHTML = SCREENS[key]();
+  fresh.content.querySelectorAll('[data-live]').forEach(b => {
+    const a = view.querySelector(`[data-live="${CSS.escape(b.dataset.live)}"]`);
+    if (a && !a.contains(document.activeElement) && !a.isEqualNode(b)) a.replaceWith(b);
+  });
+}
+beat();
