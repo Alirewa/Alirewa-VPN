@@ -2,21 +2,21 @@
 
 <img src="docs/logo.svg" width="72" alt="">
 
-# AlirewaPanel
+# AlirewaPanel: Xray VPN panel with an Iran tunnel
 
 **Your own VPN, with a panel that does the server work for you.**
 
-An Xray control panel with a self-healing tunnel between an Iran server and a server abroad.
+A self-hosted Xray (V2Ray) control panel with a self-healing tunnel between an Iran server and a server abroad.
 Works with one server, two servers, or more.
 
 [English](README.md) · [فارسی](README.fa.md)
 
 [![test](https://github.com/Alirewa/Alirewa-VPN-Panel/actions/workflows/test.yml/badge.svg)](https://github.com/Alirewa/Alirewa-VPN-Panel/actions/workflows/test.yml)
-![stable](https://img.shields.io/badge/stable-0.5.0-0e7c7b)
+![stable](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2FAlirewa%2FAlirewa-VPN-Panel%2Fmain%2Finstall.sh&search=VERSION%3D%22(%5B%5Cd.%5D%2B)%22&replace=%241&label=stable&color=0e7c7b)
 ![Ubuntu 24](https://img.shields.io/badge/Ubuntu-24-0e7c7b)
 [![MIT license](https://img.shields.io/badge/license-MIT-0e7c7b)](LICENSE)
 
-[Install](#install) · [Telegram bot](#telegram-bot) · [Heavy filtering](#when-filtering-gets-heavy) · [Commands](#everyday-use) · [Questions](#common-questions)
+[Install](#install) · [Apps](#apps) · [Telegram bot](#telegram-bot) · [Heavy filtering](#when-filtering-gets-heavy) · [Commands](#everyday-use) · [Questions](#common-questions)
 
 </div>
 
@@ -24,7 +24,7 @@ Works with one server, two servers, or more.
 
 ## What is this?
 
-You have a server, and you want your family and a few friends to get online without trouble. Most panels give you an empty list of inbounds and wish you luck. This one comes up ready: five protocols are running, the first user is already there, and the tunnel between your servers picks a working path on its own.
+You have a server, and you want your family and a few friends to get online without trouble. Most panels give you an empty list of inbounds and wish you luck. This one comes up ready: six protocols are ready, the first user is already there, and the tunnel between your servers picks a working path on its own.
 
 It was built for a small group, where staying connected matters more than having a hundred switches.
 
@@ -40,6 +40,7 @@ phone  →  Iran server  →  tunnel with up to 8 paths  →  server abroad  →
 **For your users**
 
 - One link per user. It opens a simple page: data and days left, the subscription link, every config with its own copy button and QR code, and the apps for their device with an Import button.
+- **[An app of its own](https://github.com/Alirewa/Alirewa-VPN-Client)** for Android and Windows. One tap on the user page adds every server to it.
 - The remaining data and days right inside the VPN app, always on the first line: `🌐 account Traffic: 26.1G | 30 days`.
 - A spare subscription link on the domain of the foreign server, for when the first one does not open.
 - Direct downloads of v2rayNG, v2rayN, Hiddify and others. The panel reads the newest stable version from each official GitHub page, so links don't go stale.
@@ -60,7 +61,7 @@ phone  →  Iran server  →  tunnel with up to 8 paths  →  server abroad  →
 
 **For the connection**
 
-- Reality, XHTTP, Hysteria2, WireGuard, Shadowsocks and WebSocket, all ready after the install.
+- Reality, XHTTP, Hysteria2, WireGuard, Shadowsocks and WebSocket, all ready after the install. XHTTP and WebSocket need a domain.
 - **Protection for users:** block malware, phishing, hidden miners and ads for everyone, each with one switch.
 - Four tunnel paths, and the same four over IPv6 when both servers have it. Each one is checked every 15 seconds and a healthy one takes over when one is blocked.
 - **Switch the route in one click.** Move everyone between the Iran server and a direct connection, with a test result next to each way. User links stay the same.
@@ -154,9 +155,11 @@ bash alirewa/install.sh
 1. Open the panel link. The status page should say the tunnel is connected.
 2. Go to **Users**. The user `me` is already there.
 3. Press **Links**, copy the user page and open it on your phone.
-4. Install one of the apps and press **Import**.
+4. Install [Alirewa VPN](#apps) and press **Add with one tap**, or install another app and press **Import**.
 
 ## Apps
+
+**[Alirewa VPN](https://github.com/Alirewa/Alirewa-VPN-Client/releases/latest)** is the app made for this panel, for Android and Windows. These work too:
 
 | Device | Apps |
 | --- | --- |
