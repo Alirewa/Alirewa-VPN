@@ -8,7 +8,7 @@
 #   bash install.sh single     one server only, no tunnel
 set -euo pipefail
 
-VERSION="0.7.0"
+VERSION="0.8.0"
 XRAY_VERSION="v26.12.22"
 SHA_AMD64="70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e"
 SHA_ARM64="8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6"
@@ -22,7 +22,7 @@ SERVICE=alirewa-tunnel
 SOCKS_PORT=2080
 PANEL_UNIT=/etc/systemd/system/alirewa-panel.service
 USERS_UNIT=/etc/systemd/system/alirewa-users.service
-USER_PORTS="80/tcp 2096/tcp 2053/tcp 2054/tcp 2054/udp 2055/udp 51820/udp"
+USER_PORTS="80/tcp 2096/tcp 2052/tcp 2053/tcp 2054/tcp 2054/udp 2055/udp 2056/udp 51820/udp"
 SNI_CANDIDATES="www.samsung.com www.nvidia.com www.oracle.com www.microsoft.com"
 
 # Short output: one line for each finished step, more only when something needs attention.
@@ -440,24 +440,29 @@ def iran():
                         {"id": u, "flow": "xtls-rprx-vision", "reverse": {"tag": f"t-{s['name']}-{m}"}}
                         for m, u in (("reverse", s["ruuid"]), ("reverse6", ruuid6(s)))[:2 if s.get("v6") else 1]]},
                     "streamSettings": reverse_server(s)})
+    way = {"inboundTag": ["socks"]}
+    if mode == "auto":
+        way["balancerTag"] = "auto"
+    else:
+        if mode not in tags:
+            sys.exit(f"Unknown path '{mode}'. Available: {' '.join(tags)}")
+        way["outboundTag"] = mode
     # One loopback port per path, used only by "Alirewa test".
     for i, t in enumerate(tags):
         inb.append({"tag": "probe-" + t, "listen": "127.0.0.1", "port": SOCKS + 101 + i,
                     "protocol": "socks", "settings": {"udp": True}})
         rules.append({"inboundTag": ["probe-" + t], "outboundTag": t})
+    try:  # the page of a foreign server: the way out of Iran freezes, and its name may end with .ir
+        homes = [e["domain"] for e in load(ETC + "/panel.json")["remotes"].values() if e.get("domain")]
+    except (OSError, ValueError, KeyError):
+        homes = []
     rules += [
         {"ip": ["geoip:private"], "outboundTag": "block"},
+        *([{"domain": ["full:" + x for x in homes], **way}] if homes else []),
         {"domain": ["geosite:category-ir", "domain:ir"], "outboundTag": "direct"},
         {"ip": ["geoip:ir"], "outboundTag": "direct"},
     ]
-    last = {"inboundTag": ["socks"]}
-    if mode == "auto":
-        last["balancerTag"] = "auto"
-    else:
-        if mode not in tags:
-            sys.exit(f"Unknown path '{mode}'. Available: {' '.join(tags)}")
-        last["outboundTag"] = mode
-    rules.append(last)
+    rules.append(way)
     return {
         "log": LOG, "policy": POLICY, "inbounds": inb,
         # "block" is first on purpose: if nothing matches, traffic must not leak out directly.
@@ -587,6 +592,19 @@ apply_config() { # build, validate, then swap; a bad config never replaces a goo
 
 panel() { python3 -I "$APP/panel/panel.py" "$@"; }
 
+caddy_unit() { # the Iran server: certificates come through the tunnel, and visitors from abroad need the JSON config
+  mkdir -p /etc/systemd/system/caddy.service.d
+  cat >/etc/systemd/system/caddy.service.d/alirewa.conf <<EOF
+[Service]
+Environment=HTTPS_PROXY=http://127.0.0.1:$SOCKS_PORT
+ExecStart=
+ExecStart=$(command -v caddy) run --environ --config /etc/caddy/alirewa.json
+ExecReload=
+ExecReload=$(command -v caddy) reload --config /etc/caddy/alirewa.json --force
+EOF
+  systemctl daemon-reload
+}
+
 setup_panel() { # role host sni domain
   local pw="" p
   say "Panel"
@@ -595,12 +613,7 @@ setup_panel() { # role host sni domain
     chown root:alirewa-tunnel "$ETC/users-key.pem" "$ETC/users-cert.pem"
     chmod 640 "$ETC/users-key.pem" "$ETC/users-cert.pem"
   fi
-  if [[ $1 == iran ]]; then # certificates are requested through the tunnel
-    mkdir -p /etc/systemd/system/caddy.service.d
-    printf '[Service]\nEnvironment=HTTPS_PROXY=http://127.0.0.1:%s\n' $SOCKS_PORT \
-      >/etc/systemd/system/caddy.service.d/alirewa.conf
-    systemctl daemon-reload
-  fi
+  [[ $1 != iran ]] || caddy_unit
   if [[ -f /etc/caddy/Caddyfile && ! -f /etc/caddy/Caddyfile.before-alirewa ]]; then
     cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before-alirewa
   fi
@@ -1102,12 +1115,15 @@ country() { # two letters, or nothing when no service answers
 }
 
 cmd_update() {
+  local p
   [[ -f $ETC/panel.json ]] || die "Not installed yet."
   install_xray
   install_self
   install_unit
   add_swap
   apply_config
+  for p in $USER_PORTS; do open_port "$p"; done
+  ! grep -q '"role": *"iran"' $ETC/panel.json || caddy_unit
   panel apply
   systemctl restart alirewa-panel
   ok "Alirewa VPN $VERSION"
@@ -1250,7 +1266,7 @@ cmd_uninstall() {
   fi
   [[ ! -f $ETC/panel.json ]] || cmd_backup
   systemctl disable -q --now $SERVICE alirewa-users alirewa-panel 2>/dev/null || true
-  rm -f "$PANEL_UNIT" "$USERS_UNIT" /etc/systemd/system/caddy.service.d/alirewa.conf
+  rm -f /etc/caddy/alirewa.json "$PANEL_UNIT" "$USERS_UNIT" /etc/systemd/system/caddy.service.d/alirewa.conf
   if [[ -f /etc/caddy/Caddyfile.before-alirewa ]]; then
     mv -f /etc/caddy/Caddyfile.before-alirewa /etc/caddy/Caddyfile
     systemctl daemon-reload
@@ -1298,6 +1314,7 @@ main() {
     status) cmd_status ;;
     test) cmd_check "$@" ;;
     paths) iran_only; py paths ;;
+    apply) iran_only; apply_config ;; # used by the panel
     use) cmd_use "$@" ;;
     add)
       iran_only

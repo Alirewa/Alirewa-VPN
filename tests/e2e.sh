@@ -236,13 +236,13 @@ check "the same login reaches the iran panel" api iran login boss $PW
 check "post without the panel header refused" not in_m iran bash -c 'curl -kfsS -b /root/jar -d "{}" "$(Alirewa link)api/people/add"'
 check "services run" in_m iran $AT status
 check "foreign: every protocol connects" all_ok foreign
-for x in reality hysteria shadowsocks wireguard; do check "foreign tested $x" grep -q "main-$x OK" /tmp/check; done
+for x in reality hysteria obfs xreality shadowsocks wireguard; do check "foreign tested $x" grep -q "main-$x OK" /tmp/check; done
 check "the two panels are linked" soon api_is iran "S['main']['online'] and S['iran']['online']"
 check "foreign panel shows the iran server live" soon api_is foreign "S['iran']['online'] and S['iran']['tunnel']['exit_ip'] and S['iran']['machine']['ram']"
 check "first person came over from the foreign server" api_is iran "names == ['me']"
 check "both ways in every list of links" api_is foreign "[g['from'] for g in d['people'][0]['groups']] == ['iran', 'main']"
 check "iran: every protocol connects, both ways" all_ok iran
-for x in iran-hysteria iran-shadowsocks iran-wireguard main-reality main-hysteria main-shadowsocks main-wireguard; do check "iran tested $x" grep -q "$x OK" /tmp/check; done
+for x in iran-hysteria iran-obfs iran-shadowsocks iran-wireguard main-reality main-xreality main-obfs main-hysteria main-shadowsocks main-wireguard; do check "iran tested $x" grep -q "$x OK" /tmp/check; done
 check "filtered site opens only with the vpn" grep -q "direct=False vpn=True" /tmp/check
 check "foreign panel sees the tunnel paths" api_is foreign "'reality' in S['main']['tunnel']['linked'] and 'reverse' in S['main']['tunnel']['linked']"
 

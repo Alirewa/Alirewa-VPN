@@ -24,7 +24,7 @@ Works with one server, two servers, or more.
 
 ## What is this?
 
-You have a server, and you want your family and a few friends to get online without trouble. Most panels give you an empty list of inbounds and wish you luck. This one comes up ready: six protocols are ready, the first user is already there, and the tunnel between your servers picks a working path on its own.
+You have a server, and you want your family and a few friends to get online without trouble. Most panels give you an empty list of inbounds and wish you luck. This one comes up ready: eight protocols are ready, the first user is already there, and the tunnel between your servers picks a working path on its own.
 
 It was built for a small group, where staying connected matters more than having a hundred switches.
 
@@ -41,7 +41,7 @@ phone  →  Iran server  →  tunnel with up to 8 paths  →  server abroad  →
 
 - One link per user. It opens a simple live page: online or offline, country, ping, data and days left, the subscription link, every config with its own copy button and QR code, and the apps for their device with an Import button.
 - **[An app of its own](https://github.com/Alirewa/Alirewa-VPN-Client)** for Android and Windows. One tap on the user page adds every server to it.
-- The remaining data and days right inside the VPN app, always on the first line: `🌐 account Traffic: 26.1G | 30 days`.
+- The remaining data and days right inside the VPN app, always on the first line: `🌐 26.1G | 30 days`.
 - A spare subscription link on the domain of the foreign server, for when the first one does not open.
 - Direct downloads of v2rayNG, v2rayN, Hiddify and others. The panel reads the newest stable version from each official GitHub page, so links don't go stale.
 
@@ -61,7 +61,7 @@ phone  →  Iran server  →  tunnel with up to 8 paths  →  server abroad  →
 
 **For the connection**
 
-- Reality, XHTTP, Hysteria2, WireGuard, Shadowsocks and WebSocket, all ready after the install. XHTTP and WebSocket need a domain.
+- Reality, XHTTP Reality, XHTTP, Hysteria2, Hysteria2 Hidden, WireGuard, Shadowsocks and WebSocket, all ready after the install. XHTTP and WebSocket need a domain.
 - **Protection for users:** block malware, phishing, hidden miners and ads for everyone, each with one switch.
 - Four tunnel paths, and the same four over IPv6 when both servers have it. Each one is checked every 15 seconds and a healthy one takes over when one is blocked.
 - **Switch the route in one click.** Move everyone between the Iran server and a direct connection, with a test result next to each way. User links stay the same.
@@ -109,7 +109,7 @@ Do this in your provider's firewall:
 
 | Server | TCP | UDP |
 | --- | --- | --- |
-| Every server | 80, 443, 2053, 2054, 2096 | 2054, 2055, 51820 |
+| Every server | 80, 443, 2052, 2053, 2054, 2096 | 2054, 2055, 2056, 51820 |
 | Foreign with a tunnel, also | 8443 | 443 |
 | Iran, also | 2087 | |
 

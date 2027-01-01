@@ -48,5 +48,31 @@ def stuck(cmd, stdin=None, timeout=60):
 Q.run = stuck
 Q.apply_caddy()
 check("a stuck web server is restarted", calls == ["validate", "reload-or-restart", "restart"])
+
+# visitors from abroad on the Iran server
+def field(n, data):
+    return bytes([n << 3 | 2]) + (bytes([len(data)]) if len(data) < 128 else bytes([len(data) & 127 | 128, len(data) >> 7])) + data
+
+
+def nets(code, *found):
+    return field(1, field(1, code) + b"".join(field(2, field(1, bytes(ip)) + bytes([16, size])) for ip, size in found))
+
+
+Q.APP = tempfile.mkdtemp()
+with open(Q.APP + "/geoip.dat", "wb") as f:
+    f.write(nets(b"DE", ([5, 75, 0, 0], 16)) + nets(b"IR", ([5, 120, 0, 0], 16), ([188, 121, 0, 0], 17), ([0x2a] + [1] * 15, 64)))
+check("the networks of Iran are read", Q.iran_ranges()[:2] == ["5.120.0.0/16", "188.121.0.0/17"] and len(Q.iran_ranges()) == 3)
+check("home and abroad", [Q.abroad(x) for x in ("5.120.255.255", "5.121.0.0", "5.75.1.1", "10.1.2.3", "127.0.0.1", "188.121.125.1", "", "2a01::1")] == [False, True, True, False, False, False, False, True])
+policies = Q.for_abroad({"apps": {"http": {"servers": {"a": {"listen": [":2096"], "tls_connection_policies": [{"match": {"sni": ["x.ir"]}}]}, "b": {"listen": [":80"]}}}}})["apps"]["http"]["servers"]
+check("HTTP/1.1 only for visitors from abroad", [("remote_ip" in x.get("match", {}), x.get("alpn")) for x in policies["a"]["tls_connection_policies"]] == [(True, None), (True, None), (False, ["http/1.1"]), (False, ["http/1.1"])] and "tls_connection_policies" not in policies["b"])
+Q.APP = tempfile.mkdtemp()
+Q.iran_nets.clear()
+check("without the list nobody is from abroad", not Q.abroad("5.75.1.1"))
+
+e = {**P.entry(), "on": [*P.PROTOCOLS, "from-the-future"]}
+new = dict(P.links(me, e, "Germany"))
+check("the new ways have links", "obfs=salamander" in new["obfs"] and "type=xhttp" in new["xreality"] and "security=reality" in new["xreality"])
+check("a name that every app shows right", P.plain_name("Ava\U0001f90d Germany Shadowsocks") == "Ava-Germany-Shadowsocks" and "%" not in new["shadowsocks"].split("#")[1])
+check("the first line is short", P.status_line(me).startswith("\U0001f310 26.08G") and len(P.status_line(me)) < 22)
 print("ALL PASSED" if not bad else f"{len(bad)} failed")
 raise SystemExit(bool(bad))

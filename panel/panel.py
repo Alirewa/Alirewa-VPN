@@ -5,6 +5,7 @@ Listens on 127.0.0.1 behind Caddy, which provides HTTPS. Runs as root because it
 writes the service configs and restarts them.
 """
 import base64
+import bisect
 import datetime
 import hashlib
 import hmac
@@ -36,6 +37,7 @@ WEB = os.path.dirname(os.path.abspath(__file__))
 STATE = ETC + "/panel.json"
 CLI = "/usr/local/bin/Alirewa"
 CADDYFILE = "/etc/caddy/Caddyfile"
+CADDYJSON = "/etc/caddy/alirewa.json"  # what runs on the Iran server, made from the Caddyfile
 SITES = os.environ.get("ALIREWA_SITES", "/var/lib/alirewa-sites")  # files of the sites uploaded in the panel
 RESTORE = "/var/lib/alirewa-restore.tar.gz"
 SOCKS, PANEL, WS, API, XHTTP = 2080, 2095, 2094, 2093, 2092  # loopback only
@@ -47,7 +49,7 @@ SNI = {
     "foreign": ["www.samsung.com", "www.nvidia.com", "www.oracle.com", "www.microsoft.com"],
 }
 PROTOCOLS = {"reality": (2053, "tcp"), "xhttp": (2096, "tcp"), "ws": (2096, "tcp"), "hysteria": (2055, "udp"),
-             "wireguard": (51820, "udp"), "shadowsocks": (2054, "tcp+udp")}
+             "wireguard": (51820, "udp"), "shadowsocks": (2054, "tcp+udp"), "obfs": (2056, "udp"), "xreality": (2052, "tcp")}
 WEB_KEYS = ("ws", "xhttp")  # behind the web server, so they need a domain and work through a CDN
 DOMAIN_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$")
 
@@ -249,6 +251,11 @@ def config_name(p, server, protocol):
     return " ".join(re.sub(r"\{(user|server|protocol)\}", lambda m: parts[m[0]], text).split())
 
 
+def plain_name(text):
+    """Some apps show the name of a Shadowsocks link as it is written, with every %20 in it. So it only has signs that need none."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", unicodedata.normalize("NFKD", text)).strip("-")
+
+
 def add_person(name, apply=True, **more):
     name = free_name(name)
     state["people"].append({**new_person(name, free_wg()), **more})
@@ -310,9 +317,18 @@ def enabled(proto):
         return False
     if proto in WEB_KEYS:
         return bool(state["domain"])
-    if proto == "reality":
+    if proto in ("reality", "xreality"):
         return bool(state["keys"]["sni"])
     return True
+
+
+def obfs_key(ss):
+    """What hides Hysteria2 from filters. Made from a key that every link carries, so old installs have it too."""
+    return hashlib.sha256(("obfs:" + ss).encode()).hexdigest()[:24]
+
+
+def x_path(sid):
+    return "/" + hashlib.sha256(("xhttp:" + sid).encode()).hexdigest()[:12]
 
 
 def entry():
@@ -360,9 +376,16 @@ def links(p, e=None, label="", every=False):
     if "hysteria" in e["on"]:
         out.append(("hysteria", f"hysteria2://{p['uuid']}@{addr}:{PROTOCOLS['hysteria'][0]}/"
                     f"?sni=alirewa.local&insecure=1&pinSHA256={e['cert']}#{tag('Hysteria2')}"))
+    if "obfs" in e["on"]:
+        out.append(("obfs", f"hysteria2://{p['uuid']}@{addr}:{PROTOCOLS['obfs'][0]}/?sni=alirewa.local&insecure=1"
+                    f"&pinSHA256={e['cert']}&obfs=salamander&obfs-password={obfs_key(e['ss'])}#{tag(NAMES['obfs'])}"))
+    if "xreality" in e["on"]:
+        out.append(("xreality", f"vless://{p['uuid']}@{addr}:{PROTOCOLS['xreality'][0]}?encryption=none&type=xhttp&mode=auto"
+                    f"&path={quote(x_path(e['sid']), safe='')}&security=reality&sni={e['sni']}&fp=chrome"
+                    f"&pbk={e['pbk']}&sid={e['sid']}#{tag(NAMES['xreality'])}"))
     if "shadowsocks" in e["on"]:
         user = quote(SS_METHOD, safe="") + ":" + quote(f"{e['ss']}:{p['ss']}", safe="")
-        out.append(("shadowsocks", f"ss://{user}@{addr}:{PROTOCOLS['shadowsocks'][0]}#{tag('Shadowsocks')}"))
+        out.append(("shadowsocks", f"ss://{user}@{addr}:{PROTOCOLS['shadowsocks'][0]}#{plain_name(config_name(p, label, 'Shadowsocks'))}"))
     if "wireguard" in e["on"] and wg_n:
         out.append(("wireguard", "\n".join([
             "[Interface]", f"PrivateKey = {p['wg_priv']}", f"Address = {WG_NET}{wg_n}/32",
@@ -465,6 +488,20 @@ def users_config():
                             "tlsSettings": {"alpn": ["h3"], "certificates": [
                                 {"certificateFile": ETC + "/users-cert.pem",
                                  "keyFile": ETC + "/users-key.pem"}]}})
+    if people and enabled("obfs"):
+        add("obfs", port=PROTOCOLS["obfs"][0], protocol="hysteria",
+            settings={"version": 2, "users": [{"auth": p["uuid"], "email": p["id"]} for p in people]},
+            streamSettings={"network": "hysteria", "security": "tls", "hysteriaSettings": {"version": 2},
+                            "tlsSettings": {"alpn": ["h3"], "certificates": [
+                                {"certificateFile": ETC + "/users-cert.pem",
+                                 "keyFile": ETC + "/users-key.pem"}]},
+                            "finalmask": {"udp": [{"type": "salamander", "settings": {"password": obfs_key(k["ss"])}}]}})
+    if people and enabled("xreality"):
+        add("xreality", port=PROTOCOLS["xreality"][0], protocol="vless",
+            settings={"decryption": "none", "users": [{"id": p["uuid"], "email": p["id"]} for p in people]},
+            streamSettings={"network": "xhttp", "xhttpSettings": {"path": x_path(k["sid"])}, "security": "reality", "realitySettings": {
+                "target": k["sni"] + ":443", "serverNames": [k["sni"]],
+                "privateKey": k["reality_priv"], "shortIds": [k["sid"]]}})
     if people and enabled("shadowsocks"):
         add("shadowsocks", port=PROTOCOLS["shadowsocks"][0], protocol="shadowsocks",
             settings={"network": "tcp,udp", "method": SS_METHOD, "password": k["ss"],
@@ -597,6 +634,74 @@ def apply_users():
     state["active"] = [p["id"] for p in everyone()]
 
 
+iran_nets = []  # [first address, last address], sorted
+LOCAL = ("10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7", "fe80::/10")
+
+
+def read_iran(path):
+    """The networks of Iran out of geoip.dat, a protobuf list of {country code, [{address, prefix}]}."""
+    def fields(b):
+        i = 0
+        while i < len(b):
+            head, i = number(b, i)
+            size, i = number(b, i)
+            if head & 7 == 2:
+                yield head >> 3, b[i:i + size]
+                i += size
+            else:
+                yield head >> 3, size
+
+    def number(b, i):
+        n = shift = 0
+        while True:
+            n |= (b[i] & 127) << shift
+            shift, i = shift + 7, i + 1
+            if b[i - 1] < 128:
+                return n, i
+    with open(path, "rb") as f:
+        for _, country_ in fields(memoryview(f.read())):
+            parts = list(fields(country_))
+            if bytes(next(v for k, v in parts if k == 1)).upper() == b"IR":
+                found = [dict(fields(v)) for k, v in parts if k == 2]
+                return [f"{ipaddress.ip_address(bytes(x[1]))}/{x.get(2, 0)}" for x in found]
+    return []
+
+
+def iran_ranges():
+    """[] when it is not known, and then nobody counts as a visitor from abroad."""
+    try:
+        return read_iran(APP + "/geoip.dat")
+    except (OSError, ValueError, IndexError, StopIteration, KeyError):
+        return []
+
+
+def abroad(ip):
+    if not iran_nets:
+        nets = [ipaddress.ip_network(x, strict=False) for x in [*iran_ranges(), *LOCAL]]
+        iran_nets.extend(sorted((n.version, int(n[0]), int(n[-1])) for n in nets) if len(nets) > len(LOCAL) else [(0, 0, 0)])
+    try:
+        ip = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    i = bisect.bisect_right(iran_nets, (ip.version, int(ip), float("inf"))) - 1
+    return len(iran_nets) > 1 and not (i >= 0 and iran_nets[i][0] == ip.version and int(ip) <= iran_nets[i][2])
+
+
+def for_abroad(conf):
+    """Connections between Iran and abroad freeze after about 14 KB, and with HTTP/2 before the first answer.
+    So whoever comes from abroad gets HTTP/1.1, and a big page sends them to the server over there."""
+    nets = iran_ranges()
+    for server in conf["apps"]["http"]["servers"].values() if nets else ():
+        if server.get("listen") == [":80"]:
+            continue
+        was = server.get("tls_connection_policies") or [{}]
+        if any("match" in x for x in was) and all("match" in x for x in was):
+            was = [*was, {}]
+        server["tls_connection_policies"] = [
+            *({**x, "match": {**x.get("match", {}), "remote_ip": {"ranges": [*nets, *LOCAL]}}} for x in was), *({**x, "alpn": ["http/1.1"]} for x in was)]
+    return conf
+
+
 def apply_caddy():
     new = CADDYFILE + ".new"
     write_file(new, caddy_config(), 0o644)
@@ -605,6 +710,14 @@ def apply_caddy():
         os.unlink(new)
         sys.stderr.write(err[-1500:] + "\n")
         raise Fail("تنظیم دامنه اعمال نشد.", "The domain settings were refused.")
+    if state.get("role") == "iran":
+        text, old = json.dumps(for_abroad(json.loads(run(["caddy", "adapt", "--adapter", "caddyfile", "--config", new])[1]))), CADDYJSON + ".new"
+        write_file(old, text, 0o644)
+        if run(["caddy", "validate", "--config", old])[0]:
+            os.unlink(old)
+            os.unlink(new)
+            raise Fail("تنظیم دامنه اعمال نشد.", "The domain settings were refused.")
+        os.replace(old, CADDYJSON)
     os.replace(new, CADDYFILE)
     try:
         bad = run(["systemctl", "reload-or-restart", "caddy"], timeout=20)[0]
@@ -930,9 +1043,12 @@ def merge(msg, sender):
                     p["other"][str(name)[:20]] = int(usage[p["id"]])
         if changed:
             commit()
-        if state["remotes"].get(sender) != msg["entry"]:
+        was = state["remotes"].get(sender, {})
+        if was != msg["entry"]:
             state["remotes"][sender] = msg["entry"]
             save()
+            if state["role"] == "iran" and was.get("domain") != msg["entry"].get("domain"):  # the tunnel has a rule for this name
+                threading.Thread(target=run, args=([CLI, "apply"],), daemon=True).start()
         peers[sender] = {"view": msg["view"], "at": time.time(), "watch": bool(msg["watch"]),
                          "devices": clean_devices(msg.get("devices", {}))}
 
@@ -1086,10 +1202,15 @@ def client_outbound(proto, p, e, address):
                 "streamSettings": {"network": proto, "security": "tls",
                                    "tlsSettings": {"serverName": e["domain"], "fingerprint": "chrome"},
                                    proto + "Settings": {"path": web_path(e, proto), "host": e["domain"]}}}
-    if proto == "hysteria":
+    if proto == "xreality":
+        return {"protocol": "vless", "settings": {"address": address, "port": port, "id": p["uuid"], "encryption": "none"},
+                "streamSettings": {"network": "xhttp", "xhttpSettings": {"path": x_path(e["sid"]), "mode": "auto"}, "security": "reality",
+                                   "realitySettings": {"serverName": e["sni"], "fingerprint": "chrome", "password": e["pbk"], "shortId": e["sid"]}}}
+    if proto in ("hysteria", "obfs"):
         return {"protocol": "hysteria", "settings": {"version": 2, "address": address, "port": port},
                 "streamSettings": {"network": "hysteria", "security": "tls",
                                    "hysteriaSettings": {"version": 2, "auth": p["uuid"]},
+                                   **({"finalmask": {"udp": [{"type": "salamander", "settings": {"password": obfs_key(e["ss"])}}]}} if proto == "obfs" else {}),
                                    "tlsSettings": {"serverName": "alirewa.local", "alpn": ["h3"],
                                                    "pinnedPeerCertSha256": e["cert"]}}}
     if proto == "shadowsocks":
@@ -1125,7 +1246,7 @@ def self_test():
             tester = state["testers"][0]
             me = my_id()  # the foreign server tests only itself, the Iran server tests both
             items = [(key, x, client_outbound(x, tester, e, "127.0.0.1" if key == me else e["host"]))
-                     for key, e in entries() if key != "iran" or key == me for x in e["on"]]
+                     for key, e in entries() if key != "iran" or key == me for x in e["on"] if x in PROTOCOLS]
         base = 2300
         conf = {"log": {"loglevel": "none"}, "inbounds": [], "outbounds": [], "routing": {"rules": []}}
         for i, (*_, out) in enumerate(items):
@@ -2241,7 +2362,7 @@ def qr_svg(text):
     return p.stdout if p.returncode == 0 else b""
 
 
-NAMES = {"reality": "Reality", "xhttp": "XHTTP", "ws": "WebSocket", "hysteria": "Hysteria2",
+NAMES = {"reality": "Reality", "xhttp": "XHTTP", "ws": "WebSocket", "hysteria": "Hysteria2", "obfs": "Hysteria2 Hidden", "xreality": "XHTTP Reality",
          "wireguard": "WireGuard", "shadowsocks": "Shadowsocks"}
 
 
@@ -2402,10 +2523,10 @@ def invite(p, lang="fa"):
 def status_line(p):
     """Name of the first, fake entry of a subscription: what is left, visible in every app."""
     if not allowed(p):
-        return "⛔ account ended | ask the admin to renew"
+        return "⛔ Ended, ask the admin"
     volume = gigs(p['quota'] - used(p)) + "G" if p["quota"] else "Unlimited"
     n = p["wait"] or days_left(p)
-    return f"🌐 account Traffic: {volume} | {'No end date' if n is None else '1 day' if n == 1 else f'{n} days'}"
+    return f"🌐 {volume}" + ("" if n is None else " | 1 day" if n == 1 else f" | {n} days")  # short: phones show it on one line
 
 
 def subscription(p):
@@ -2422,7 +2543,7 @@ def clash(p):
     for key, e in offered(found) if allowed(p) else []:
         where = place(key, found)
         host = e["host"] if e["cdn"] or not e["domain"] else e["domain"]
-        for x in e["on"]:
+        for x in (x for x in e["on"] if x in PROTOCOLS):  # another server can be newer than this one
             port, _ = PROTOCOLS[x]
             base = {"name": config_name(p, where, NAMES[x]), "server": host, "port": port, "udp": True}
             if x == "reality":
@@ -2437,9 +2558,14 @@ def clash(p):
                 base.update({"type": "vless", "server": clean_ips(e)[0], "port": e["port"], "uuid": p["uuid"],
                              "network": "ws", "tls": True, "servername": e["domain"], "client-fingerprint": "chrome",
                              "ws-opts": {"path": e["ws_path"], "headers": {"Host": e["domain"]}}})
-            elif x == "hysteria":
+            elif x in ("hysteria", "obfs"):
                 base.update({"type": "hysteria2", "password": p["uuid"], "sni": "alirewa.local", "alpn": ["h3"],
-                             "skip-cert-verify": True, "fingerprint": e["cert"]})
+                             "skip-cert-verify": True, "fingerprint": e["cert"],
+                             **({"obfs": "salamander", "obfs-password": obfs_key(e["ss"])} if x == "obfs" else {})})
+            elif x == "xreality":
+                base.update({"type": "vless", "uuid": p["uuid"], "network": "xhttp", "tls": True, "servername": e["sni"],
+                             "client-fingerprint": "chrome", "alpn": ["h2"], "reality-opts": {"public-key": e["pbk"], "short-id": e["sid"]},
+                             "xhttp-opts": {"path": x_path(e["sid"]), "mode": "auto"}})
             elif x == "shadowsocks":
                 base.update({"type": "ss", "cipher": SS_METHOD, "password": f"{e['ss']}:{p['ss']}"})
             elif e["wg_n"].get(p["id"]):
@@ -2608,6 +2734,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def reply(self, code, body=b"", ctype="text/plain", extra=()):
         body = body.encode() if isinstance(body, str) else body
+        if len(body) > 8000 and state["role"] == "iran" and self.path.startswith("/u/") and abroad(self.client()):
+            away = next((e["panel"] for k, e in sorted(state["remotes"].items()) if e.get("domain") and e.get("panel")), "")
+            if away:  # the same page on the server abroad; a small answer still gets through, this one would not
+                url = urlsplit(away)
+                code, body, ctype, extra = 302, b"", "text/plain", [("Location", f"{url.scheme}://{url.netloc}{self.path}")]
         self.send_response(code)
         if ctype.startswith("text/"):
             ctype += "; charset=utf-8"

@@ -39,6 +39,8 @@ const I = {
   hysteria: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
   wireguard: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   shadowsocks: '<path d="M20 4L3 11l6 2.5L20 4zM20 4l-4 15-7-5.5M9 13.5V19l3-3"/>',
+  obfs: '<path d="M13 3L5 14h6l-1 7 3-4M19 10h-6l.6-3.5"/><path d="M4 4l16 16"/>',
+  xreality: '<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M8.5 10.5h6l-2-2M15.5 13.5h-6l2 2"/>',
   computer: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
   yes: '<path d="M5 12.5l4.5 4.5L19 7"/>', no: '<path d="M6 6l12 12M18 6L6 18"/>',
 };

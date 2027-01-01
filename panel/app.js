@@ -9,13 +9,15 @@ let shown = '', details = ''; // the user whose details are open, and their page
 
 // ---------------------------------------------------------------- words
 const WEB = ['ws', 'xhttp']; // need a domain, work behind Cloudflare
-const NAME = { reality: 'Reality', ws: 'WebSocket', xhttp: 'XHTTP', hysteria: 'Hysteria2', wireguard: 'WireGuard', shadowsocks: 'Shadowsocks' };
+const NAME = { reality: 'Reality', ws: 'WebSocket', xhttp: 'XHTTP', hysteria: 'Hysteria2', wireguard: 'WireGuard', shadowsocks: 'Shadowsocks', obfs: 'Hysteria2 Hidden', xreality: 'XHTTP Reality' };
 const method = k => k.endsWith('6') ? `${method(k.slice(0, -1))} <bdi>IPv6</bdi>` : k === 'reverse' ? L('معکوس', 'Reverse') : `<bdi>${NAME[k] || esc(k)}</bdi>`;
 const ABOUT = {
   reality: () => L('شبیه باز کردن یک سایت معمولی است. ابتدا این را امتحان کنید', 'Looks like a visit to an ordinary site. First choice'),
   xhttp: () => L('روش تازه‌تر و پایدارتر پشت کلودفلر، مثل باز کردن یک سایت معمولی', 'The newer way behind Cloudflare, looks like ordinary web requests'),
   ws: () => L('از پشت کلودفلر رد می‌شود، حتی اگر آی‌پی سرور فیلتر شده باشد', 'Also works behind Cloudflare, even when the server IP is blocked'),
   hysteria: () => L('برای اینترنت ضعیف و پر از قطعی', 'For weak lines with packet loss'),
+  obfs: () => L('همان Hysteria2 با ظاهر ناشناس، برای شبکه‌هایی که نوع معمولی را می‌بندند', 'Hysteria2 without a recognizable shape, for networks that block the plain one'),
+  xreality: () => L('درخواست‌های کوتاه با ظاهر یک سایت معروف، بدون نیاز به دامنه', 'Short requests that look like a well-known site, no domain needed'),
   wireguard: () => L('ساده و سریع، با برنامهٔ خودش', 'The simplest way on iPhone and Mac'),
   shadowsocks: () => L('سبک است و بیشتر برنامه‌ها از آن پشتیبانی می‌کنند', 'Light, works in most apps'),
 };
