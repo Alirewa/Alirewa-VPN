@@ -38,7 +38,8 @@ It was built for a small group, where staying connected matters more than having
 - A device limit for every user. The default is 2, and a third device is cut off until a place is free.
 - Data and day limits, days that start counting at the first connection, and data that renews every 30 days. All of it is set in one small window when you create a user.
 - Your own name on every config, from a template like `@Alirewa - {user}`.
-- A traffic counter for each server, for the last 30 days.
+- A traffic counter for each server, for the last 30 days. For the Iran server it also shows how much of the free monthly traffic is left and warns you before it runs out.
+- **Activity log, per user and off by default.** See which sites and addresses a user opens. It is kept for a week on your own servers, and the user's page says that it is on.
 - Servers show up with their country and flag, detected from their IP.
 - Adding or changing a user disconnects nobody else.
 - English and Persian, dark and light, on phone and desktop.
@@ -55,7 +56,7 @@ It was built for a small group, where staying connected matters more than having
 **For your domain**
 
 - SSL certificates are issued and renewed automatically.
-- A finished web design portfolio for your main domain, made in one click. You can also upload a ZIP, or run a Docker image.
+- A ready-made website for your main domain, made in one click: a Persian calendar, date converter, numbers in words and text cleaner that really work. You can also upload a ZIP, or run a Docker image.
 
 ## Which setup fits you?
 
@@ -237,7 +238,7 @@ No. No tunnel can, because nothing leaves the country. The Iran panel itself sta
 | --- | --- |
 | [`install.sh`](install.sh) | The installer, the tunnel and the `Alirewa` command |
 | [`panel/`](panel) | The web panel: Python standard library and plain JavaScript, no build step |
-| [`showcase/`](showcase) | The ready-made portfolio site |
+| [`showcase/`](showcase) | The ready-made website |
 | [`examples/`](examples) | Two small Docker websites to start from |
 | [`tests/`](tests) | The tests that run on every change |
 

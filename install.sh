@@ -196,7 +196,7 @@ LimitNOFILE=1048576
 [Install]
 WantedBy=multi-user.target
 EOF
-  sed -e 's/^Description=.*/Description=Alirewa VPN connections (Xray)/' -e 's/config\.json/users.json/' "$UNIT" >"$USERS_UNIT"
+  sed -e 's/^Description=.*/Description=Alirewa VPN connections (Xray)/' -e 's/config\.json/users.json/' -e 's/^PrivateTmp=true/&\nRuntimeDirectory=alirewa-users\nRuntimeDirectoryMode=0750/' "$UNIT" >"$USERS_UNIT"
   cat >"$PANEL_UNIT" <<EOF
 [Unit]
 Description=Alirewa VPN panel
@@ -1255,7 +1255,7 @@ cmd_uninstall() {
     rm -f /etc/systemd/system/docker.service.d/alirewa-tunnel.conf
     warn "Docker proxy removed. Run: systemctl daemon-reload && systemctl restart docker"
   fi
-  rm -rf "$APP" "$ETC" "$UNIT" "$BIN" /usr/local/bin/alirewa /etc/sysctl.d/90-alirewa-tunnel.conf
+  rm -rf "$APP" "$ETC" "$UNIT" "$BIN" /usr/local/bin/alirewa /etc/sysctl.d/90-alirewa-tunnel.conf /var/lib/alirewa-activity.json
   userdel alirewa-tunnel 2>/dev/null || true
   systemctl daemon-reload
   ok "Removed"

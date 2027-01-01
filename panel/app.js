@@ -114,7 +114,7 @@ const sum = pid => data.servers.filter(known).reduce((a, s) => {
   const u = s.usage[pid];
   return u ? { total: a.total + u.up + u.down, seen: Math.max(a.seen, u.seen), online: a.online || (s.online && u.online) } : a;
 }, { total: 0, seen: 0, online: false });
-const testButton = () => `<button class="btn" data-act="test"${testing ? ' disabled' : ''}>${testing ? L('در حال تست', 'Testing') : L('تست دوباره', 'Test again')}</button>`;
+const testButton = () => `<button class="btn" data-act="test"${testing ? ' disabled' : ''}>${testing ? spin + L('در حال تست', 'Testing') : L('تست دوباره', 'Test again')}</button>`;
 function best(t) {
   const up = t.paths.filter(p => p.ms !== null);
   return t.mode === 'auto' ? up.sort((a, b) => a.ms - b.ms)[0] : t.paths.find(p => p.tag === t.mode);
@@ -125,6 +125,11 @@ const ROUTE = {
   iran: { name: () => L('از ایران', 'Through Iran'), about: () => L('پایدارتره، ولی ترافیک سرور ایران رو مصرف می‌کنه', 'Steadier, but it uses traffic of the Iran server'), ask: () => L('همه از ایران وصل بشن؟', 'Move everyone to the Iran server?'), warn: () => L('لینک اشتراک فقط سرور ایران رو می‌ده. لینک‌ها عوض نمی‌شن.', 'The subscription lists only the Iran server. No link changes.') },
   direct: { name: () => L('مستقیم', 'Direct'), about: () => L('پلن B. ترافیک سرور ایران مصرف نمی‌شه', 'Plan B. Uses no traffic of the Iran server'), ask: () => L('همه مستقیم وصل بشن؟', 'Move everyone to the direct way?'), warn: () => L('سرور ایران دیگه کاربرها رو رد نمی‌کنه و اتصال‌های الانش قطع می‌شه. لینک‌ها عوض نمی‌شن، ولی لینک اشتراک توی برنامه باید یه بار به‌روز بشه.', 'The Iran server stops carrying users and its open connections end. No link changes, but apps need to update the subscription once.') },
 };
+// Right after a start the panel knows nothing yet. That is "loading", not "down".
+const young = sec => data.age !== undefined && data.age < sec;
+const waiting = s => !known(s) && s.age === null && young(90);
+const sk = (w = 72) => `<span class="sk sk--${w}" aria-hidden="true"></span>`;
+const spin = '<span class="spin" aria-hidden="true"></span>';
 // What the last test, made from inside Iran, says about one way.
 function routeTest(mode) {
   const ir = iran(), t = ir && known(ir) ? ir.test : { at: 0, protocols: [] };
@@ -141,12 +146,13 @@ function routeCard() {
 const moved = () => data.servers.filter(s => known(s) && s.online && s.dns === false).map(s => `<p class="callout callout--warn">${ltr(s.domain)}${L(' هنوز به آی‌پی این سرور وصل نیست. توی DNS، رکورد A رو بذار روی ', ' does not point to this server. In your DNS, set its A record to ')}${ltr(s.host)}</p>`).join('');
 function health() {
   const ir = iran(), out = foreign();
+  if (ir && waiting(ir)) return ['wait', L('داریم وضعیت سرورها رو می‌گیریم', 'Getting the state of the servers'), ''];
   if (ir && data.route === 'direct') return ['ok', L('کاربرها مستقیم وصل می‌شن', 'Users connect directly'), L('پلن B روشنه و سرور ایران کاربری رد نمی‌کنه. از بخش تانل عوضش کن.', 'Plan B is on and the Iran server carries nobody. Change it under Tunnel.')];
   if (ir && known(ir) && ir.online) {
     const t = ir.tunnel;
     if (!t.servers.length) return ['warn', L('سرور خارج نداری', 'No foreign server'), L('سایت‌های فیلتر باز نمی‌شن. توی بخش تانل، توکن سرور خارج رو اضافه کن.', 'Filtered sites stay closed. Add the foreign server token under Tunnel.')];
     if (t.exit === 'direct') return ['warn', L('تانل خاموشه', 'Tunnel is off'), L('سرور ایران الان با اینترنت ایران کار می‌کنه و فیلترینگ رو رد نمی‌کنه.', 'The Iran server uses Iranian internet directly, so filtering stays.')];
-    if (!t.checked) return ['warn', L('داریم مسیرها رو چک می‌کنیم', 'Checking the paths'), ''];
+    if (!t.checked) return ['wait', L('داریم تونل رو چک می‌کنیم', 'Checking the tunnel'), ''];
     if (t.exit_ip) return ['ok', L('تانل وصله', 'Tunnel is connected'), ''];
     return ['bad', L('تانل قطعه', 'Tunnel is down'), L('هیچ مسیری جواب نمی‌ده. فعلاً از لینک‌های مستقیم استفاده کن.', 'No path answers. Try the “Direct” links.')];
   }
@@ -158,38 +164,61 @@ function routeLine() {
   const ir = iran(), out = foreign(), count = data.people.filter(p => sum(p.id).online).length;
   const stop = (i, a, b, cls = '') => `<div class="stop ${cls}"><span>${icon(i)}</span><strong>${a}</strong><small class="small">${b}</small></div>`;
   const wire = (cls = '', text = '') => `<div class="wire ${cls}"><span>${text}</span></div>`;
-  let h = stop('phone', L('کاربران', 'Users'), count ? n(count) + L(' نفر وصل', ' online') : L('کسی وصل نیست', 'nobody online'), count ? 'stop--on' : '');
+  let h = stop('phone', L('کاربران', 'Users'), count ? n(count) + L(' نفر وصل', ' online') : young(15) ? sk() : L('کسی وصل نیست', 'nobody online'), count ? 'stop--on' : '');
   if (!ir || data.route === 'direct') return `<div class="route">${h}${wire('wire--on')}${stop('server', title(out[0]), ltr(out[0].host), 'stop--on')}${wire('wire--on')}${stop('globe', L('اینترنت', 'Internet'), L('آزاد', 'open'), 'stop--on')}</div>`;
-  const t = known(ir) ? ir.tunnel : null, live = ir.online && t;
-  h += wire(live ? 'wire--on' : 'wire--off') + stop('server', title(ir), ltr(ir.host), live ? 'stop--on' : 'stop--off');
+  const t = known(ir) ? ir.tunnel : null, live = ir.online && t, wait = waiting(ir) || (live && !t.checked);
+  h += wire(live ? 'wire--on' : wait ? 'wire--wait' : 'wire--off') + stop('server', title(ir), ltr(ir.host), live ? 'stop--on' : wait ? '' : 'stop--off');
   if (live && (t.exit === 'direct' || !t.servers.length)) return `<div class="route">${h}${wire('wire--on')}${stop('globe', L('اینترنت ایران', 'Iranian internet'), L('فیلترشده', 'filtered'))}</div>`;
   const p = live && t.exit_ip ? best(t) : null, good = live && t.exit_ip;
   const end = (good && out.find(s => p && s.id === p.server)) || out[0] || { host: t ? t.servers[0].ip : '' };
+  if (wait) return `<div class="route" aria-busy="true">${h}${wire('wire--wait', L('در حال بررسی', 'checking'))}${stop('server', end.id ? title(end) : L('خارج', 'Foreign'), ltr(end.host))}${wire('wire--wait')}${stop('globe', L('اینترنت', 'Internet'), sk())}</div>`;
   return `<div class="route">${h}${wire(good ? 'wire--on' : 'wire--off', p ? `${method(p.method)}${p.ms ? L('، ', ', ') + ms(p.ms) : ''}` : good ? '' : L('قطع', 'down'))}${stop('server', end.id ? title(end) : L('خارج', 'Foreign'), ltr(end.host), good || data.me !== 'iran' ? 'stop--on' : '')}${wire(good ? 'wire--on' : 'wire--off')}${stop('globe', L('اینترنت', 'Internet'), good ? L('آزاد', 'open') : L('قطع', 'down'), good ? 'stop--on' : 'stop--off')}</div>`;
 }
 function gauge(label, pct, extra) {
+  if (pct === null) return `<div class="gauge" aria-busy="true"><span class="sk sk--ring" aria-hidden="true"></span><strong>${label}</strong>${sk()}</div>`;
   const c = 2 * Math.PI * 42;
   return `<div class="gauge${pct >= 90 ? ' gauge--full' : pct >= 75 ? ' gauge--high' : ''}"><svg viewBox="0 0 100 100" role="img" aria-label="${label} ${n(pct)}${L('٪', '%')}"><circle class="track" cx="50" cy="50" r="42"/>
     <circle class="fill" cx="50" cy="50" r="42" transform="rotate(-90 50 50)" stroke-dasharray="${Math.max(0.1, c * pct / 100).toFixed(1)} ${c.toFixed(1)}"/><text x="50" y="50">${n(pct)}${L('٪', '%')}</text></svg>
     <strong>${label}</strong><span class="small num">${extra}</span></div>`;
 }
+// The free traffic of the month. ArvanCloud counts what a server receives, by the Iranian month.
+function month(s) {
+  const m = s.traffic && s.traffic.month;
+  if (!m || (!m.free && s.role !== 'iran')) return null;
+  const at = d => Date.parse(d) / 1000, now = Date.now() / 1000, all = m.free * 1e9, days = (now - at(m.from > m.since ? m.from : m.since)) / 86400;
+  return { ...m, all, part: all ? m.in / all : 0, left: Math.max(1, Math.ceil((at(m.until) - now) / 86400)), ahead: days >= 2 ? m.in + m.in / days * (at(m.until) - now) / 86400 : null, late: m.from > m.since };
+}
+const DAY = () => new Intl.DateTimeFormat(L('fa-IR-u-ca-persian', 'en-GB'), { day: 'numeric', month: 'long', timeZone: 'UTC' });
+function quota(s) {
+  const m = month(s);
+  if (!m) return '';
+  const edit = `<button type="button" class="ibtn" data-act="free" data-server="${esc(s.id)}" title="${L('تغییر سقف رایگان', 'Change the free amount')}" aria-label="${L('تغییر سقف رایگان', 'Change the free amount')}" aria-haspopup="dialog">${icon('edit')}</button>`;
+  const more = !m.all ? L('سقفی تعیین نکردی', 'No limit is set') : m.part >= 1 ? L('بخش رایگان تموم شده و بقیه پولی حساب می‌شه', 'The free part is used up, the rest is charged')
+    : `${n(m.left)}${L(' روز تا شروع ماه بعد', m.left === 1 ? ' day until it starts again' : ' days until it starts again')}${m.ahead === null ? '' : L('، با این مصرف تا اون موقع حدود ', ', about ') + size(m.ahead) + L('', ' by then at this pace')}`;
+  return `<div class="quota"><div class="row"><div class="stack"><span class="small">${L('دریافت این ماه', 'Received this month')}</span><div class="left"><strong class="big num">${size(m.in)}</strong>${m.all ? `<span class="small num">${L('از ', 'of ')}${size(m.all)}${L(' رایگان', ' free')}</span>` : ''}</div></div>${edit}</div>
+    ${m.all ? `<progress class="${m.part >= 0.8 ? 'low' : ''}" value="${Math.min(m.in, m.all)}" max="${m.all}" aria-label="${L('مصرف ترافیک رایگان', 'Free traffic used')}"></progress>` : ''}<p class="small">${more}.${m.late ? L(' شمارش از ', ' Counted since ') + DAY().format(new Date(m.from)) + L(' شروع شده.', '.') : ''}</p></div>`;
+}
+const quotaWarning = () => data.servers.filter(known).map(s => [s, month(s)]).filter(([, m]) => m && m.all && (m.part >= 0.8 || (m.ahead && m.ahead > m.all))).map(([s, m]) => `<p class="callout callout--warn">${m.part >= 1
+  ? L('ترافیک رایگان این ماهِ ', 'The free traffic of this month is used up on ') + title(s) + L(' تموم شده. کیف پول آروان رو شارژ نگه دار، یا از بخش تانل راه «مستقیم» رو بزن.', '. Keep the wallet of your cloud account charged, or switch to Direct under Tunnel.')
+  : L('ترافیک رایگان این ماهِ ', 'The free traffic of this month on ') + title(s) + L(' داره تموم می‌شه: ', ' is running out: ') + n(m.part * 100) + L('٪ مصرف شده.', '% is used.')}</p>`).join('');
 function serverCard(s) {
-  const head = `<div class="head"><h2>${title(s)}</h2>${s.online ? `<span class="small">${ltr(s.host)}</span>` : `<span class="bad">${L('در دسترس نیست', 'Unreachable')}</span>`}</div>`;
+  const head = `<div class="head"><h2>${title(s)}</h2>${waiting(s) ? `<span class="small">${L('در حال اتصال', 'Connecting')}</span>` : s.online ? `<span class="small">${ltr(s.host)}</span>` : `<span class="bad">${L('در دسترس نیست', 'Unreachable')}</span>`}</div>`;
+  if (waiting(s)) return `<section class="card" aria-busy="true">${head}<div class="gauges">${gauge(L('پردازنده', 'CPU'), null)}${gauge(L('رم', 'RAM'), null)}${gauge(L('دیسک', 'Disk'), null)}</div>${sk('wide')}${sk('wide')}</section>`;
   if (!known(s) || !s.online) return `<section class="card">${head}${away(s)}</section>`;
-  const m = s.machine, count = Object.values(s.usage).filter(u => u.online).length;
-  return `<section class="card">${head}<div class="gauges">${gauge(L('پردازنده', 'CPU'), m.cpu || 0, L('روشن از ', 'up ') + span(m.uptime || 60))}${gauge(L('رم', 'RAM'), m.ram || 0, size(m.ram_total || 0))}${gauge(L('دیسک', 'Disk'), m.disk || 0, size(m.disk_total || 0))}</div>
-    <dl class="facts"><div><dt>${L('دریافت در ثانیه', 'Download')}</dt><dd class="num">${size(m.rx || 0)}${L('', '/s')}</dd></div><div><dt>${L('ارسال در ثانیه', 'Upload')}</dt><dd class="num">${size(m.tx || 0)}${L('', '/s')}</dd></div><div><dt>${L('وصل به این سرور', 'Connected here')}</dt><dd class="num">${n(count)}${L(' نفر', '')}</dd></div>${s.traffic ? `<div><dt>${L('دریافت ۳۰ روز', 'Received, 30 days')}</dt><dd class="num">${size(s.traffic.in)}</dd></div><div><dt>${L('ارسال ۳۰ روز', 'Sent, 30 days')}</dt><dd class="num">${size(s.traffic.out)}</dd></div>` : ''}</dl></section>`;
+  const m = s.machine, cold = m.ready === false, count = Object.values(s.usage).filter(u => u.online).length;
+  return `<section class="card">${head}<div class="gauges">${gauge(L('پردازنده', 'CPU'), cold ? null : m.cpu || 0, L('روشن از ', 'up ') + span(m.uptime || 60))}${gauge(L('رم', 'RAM'), m.ram || 0, size(m.ram_total || 0))}${gauge(L('دیسک', 'Disk'), m.disk || 0, size(m.disk_total || 0))}</div>
+    <dl class="facts"><div><dt>${L('دریافت در ثانیه', 'Download')}</dt><dd class="num">${cold ? sk() : size(m.rx || 0) + L('', '/s')}</dd></div><div><dt>${L('ارسال در ثانیه', 'Upload')}</dt><dd class="num">${cold ? sk() : size(m.tx || 0) + L('', '/s')}</dd></div><div><dt>${L('وصل به این سرور', 'Connected here')}</dt><dd class="num">${n(count)}${L(' نفر', '')}</dd></div>${s.traffic ? `<div><dt>${L('دریافت ۳۰ روز', 'Received, 30 days')}</dt><dd class="num">${size(s.traffic.in)}</dd></div><div><dt>${L('ارسال ۳۰ روز', 'Sent, 30 days')}</dt><dd class="num">${size(s.traffic.out)}</dd></div>` : ''}</dl>${quota(s)}</section>`;
 }
 function siteTest() {
   const s = iran() && known(iran()) && iran().online && iran().test.at ? iran() : data.servers.find(x => x.id === data.me), t = s.test;
   const head = `<div class="head"><div class="stack"><h2>${L('سایت‌های فیلتر باز می‌شن؟', 'Does it get past filtering?')}</h2>${t.at ? `<p class="small">${s.role === 'iran' ? L('تست از داخل سرور ایران، ', 'From inside the Iran server, ') : L('از سرور خارج، ', 'From the foreign server, ')}${ago(t.at)}</p>` : ''}</div>${testButton()}</div>`;
-  if (!t.at) return `<section class="card">${head}<p class="note">${L('اولین تست یکی دو دقیقه بعد از روشن شدن پنل انجام می‌شه.', 'The first test runs a minute or two after the panel starts.')}</p></section>`;
-  return `<section class="card">${head}<table><thead><tr><th scope="col">${L('سایت', 'Site')}</th><th scope="col">${L('بدون وی‌پی‌ان', 'Without VPN')}</th><th scope="col">${L('با وی‌پی‌ان', 'With VPN')}</th></tr></thead><tbody>${t.sites.map(x => `<tr><th scope="row">${SITE[x.key]()}</th><td>${mark(x.direct, x.direct ? L('باز', 'Open') : L('بسته', 'Blocked'))}</td><td>${mark(x.vpn, x.vpn ? L('باز', 'Open') : L('بسته', 'Blocked'))}</td></tr>`).join('')}</tbody></table></section>`;
+  if (!t.at) return `<section class="card" aria-busy="true">${head}${sk('wide')}${sk('wide')}<p class="note">${L('اولین تست یکی دو دقیقه بعد از روشن شدن پنل انجام می‌شه.', 'The first test runs a minute or two after the panel starts.')}</p></section>`;
+  return `<section class="card">${head}<table><thead><tr><th scope="col">${L('سایت', 'Site')}</th><th scope="col">${L('بدون وی‌پی‌ان', 'Without VPN')}</th><th scope="col">${L('با وی‌پی‌ان', 'With VPN')}</th></tr></thead><tbody>${t.sites.map(x => `<tr><th scope="row">${SITE[x.key]()}</th><td>${testing ? sk() : mark(x.direct, x.direct ? L('باز', 'Open') : L('بسته', 'Blocked'))}</td><td>${testing ? sk() : mark(x.vpn, x.vpn ? L('باز', 'Open') : L('بسته', 'Blocked'))}</td></tr>`).join('')}</tbody></table></section>`;
 }
 
 // ---------------------------------------------------------------- screens
 const TITLES = { overview: () => L('وضعیت', 'Status'), users: () => L('کاربران', 'Users'), tunnel: () => L('تانل', 'Tunnel'), protocols: () => L('پروتکل‌ها', 'Protocols'), settings: () => L('تنظیمات', 'Settings') };
-const avatar = (p, on) => `<span class="avatar${on ? ' avatar--on' : ''}" aria-hidden="true">${esc([...p.name][0].toUpperCase())}</span>`;
+const avatar = (p, on) => `<span class="avatar${on ? ' avatar--on' : ''}" aria-hidden="true">${icon('user')}</span>`;
 const devices = x => n(x) + L(' دستگاه', x === 1 ? ' device' : ' devices');
 // The limits of one person, for the popup and for the details of a user.
 const limitFields = (id, p) => {
@@ -200,7 +229,7 @@ const limitFields = (id, p) => {
     <div class="checks">${check('wait', p && p.wait, L('روزها از اولین اتصال حساب بشه', 'Count the days from the first connection'))}${check('monthly', p && p.monthly, L('حجم هر ۳۰ روز از نو شروع بشه', 'Renew the data every 30 days'))}</div>`;
 };
 // New user: a popup of its own, so the refresh of the page behind it never touches what is typed.
-const popup = $('#popup'), question = $('#ask');
+const popup = $('#popup'), question = $('#ask'), code = $('#code');
 const closer = () => `<button type="button" class="ibtn" data-close aria-label="${L('بستن', 'Close')}" title="${L('بستن', 'Close')}">${icon('close')}</button>`;
 // A question or a QR code, above everything else. The row behind it stays as it is.
 let answer = null;
@@ -213,13 +242,21 @@ function ask(title, body, button, run, plain) {
 question.addEventListener('click', e => {
   if (e.target.closest('[data-yes]')) { question.close(); answer(); } else if (e.target === question || e.target.closest('[data-close]')) question.close();
 });
+// One QR code in a popup of its own, over whatever is open.
+function showCode(label, src, text) {
+  code.innerHTML = `<div class="popup-in"><div class="head"><h2 id="code-title"><bdi>${esc(label)}</bdi></h2>${closer()}</div><img class="qr" alt="${L('کد QR', 'QR code')}" src="${esc(src)}">
+    <p class="note">${L('با برنامهٔ وی‌پی‌ان روی گوشی اسکنش کن.', 'Scan it with the VPN app on a phone.')}</p>${text ? `<button type="button" class="btn btn--primary" data-act="copy" data-text="${esc(text)}">${icon('copy')}${L('کپی لینک', 'Copy link')}</button>` : ''}</div>`;
+  code.showModal();
+}
+code.addEventListener('click', e => { if (e.target === code || e.target.closest('[data-close]')) code.close(); });
+document.addEventListener('load', e => { if (e.target.matches('img.qr')) e.target.dataset.ready = ''; }, true);
 const person = id => data.people.find(p => p.id === id);
 // Every link of one person, each with its own copy and QR button.
 function askLinks(p) {
   const at = iran() && known(iran()) ? iran() : data.servers.find(s => s.id === data.me), trusted = [at, ...data.servers].find(s => known(s) && s.online && s.domain && (s.trusted ?? s.cert));
   const page = (trusted || at).pages + p.token, sub = trusted ? page + '/sub' : '';
   const line = (i, name, more, text, qr) => `<li class="line"><span class="chip">${icon(i)}</span><div class="stack"><strong><bdi>${name}</bdi></strong><span class="small">${more}</span></div>
-    <div class="actions">${qr ? `<button type="button" class="btn btn--quiet" data-act="qr-here" data-src="api/qr/${p.id}/${qr}.svg" aria-expanded="false">${icon('qr')}<span>${L('کد QR', 'QR code')}</span></button>` : ''}<button type="button" class="btn" data-act="copy" data-text="${esc(text)}">${icon('copy')}${L('کپی', 'Copy')}</button></div></li>`;
+    <div class="actions">${qr ? `<button type="button" class="btn btn--quiet" data-act="qr" data-src="api/qr/${p.id}/${qr}.svg" data-label="${esc(name)}" data-text="${esc(text)}" aria-haspopup="dialog">${icon('qr')}<span>${L('کد QR', 'QR code')}</span></button>` : ''}<button type="button" class="btn" data-act="copy" data-text="${esc(text)}">${icon('copy')}${L('کپی', 'Copy')}</button></div></li>`;
   const every = p.groups.flatMap(g => g.links).filter(l => l.key !== 'wireguard').map(l => l.text).join('\n');
   ask(L('لینک‌های ', 'Links of ') + `<bdi>${esc(p.name)}</bdi>`, `<ul class="lines">
     ${line('users', L('صفحهٔ کاربر', 'User page'), L('همین رو براش بفرست؛ همه‌چیز توشه', 'Send this one, it has everything'), page)}
@@ -228,6 +265,50 @@ function askLinks(p) {
       <ul class="lines">${g.links.map(l => line(l.key, NAME[l.key], ltr(data.ports[l.key].net.toUpperCase() + ' ' + data.ports[l.key].port), l.text, `${g.from}/${l.key}`)).join('')}</ul></section>`).join('')}`);
   question.className = 'popup';
 }
+// What a person opens. A server sees addresses, so the app is a guess from a list of well-known ones.
+const APP_OF = [['Instagram', /(^|\.)(instagram\.com|cdninstagram\.com|ig\.me)$/], ['YouTube', /(^|\.)(youtube\.com|googlevideo\.com|ytimg\.com|youtu\.be|youtubei\.googleapis\.com|ggpht\.com)$/],
+  ['Telegram', /(^|\.)(telegram\.org|t\.me|telegram\.me|telegra\.ph|telesco\.pe)$|^149\.154\.1[67]\d\.|^91\.108\.|^95\.161\.(6[4-9]|7\d)\.|^2001:(67c:4e8|b28:f23)/], ['WhatsApp', /(^|\.)whatsapp\.(com|net)$/], ['Facebook', /(^|\.)(facebook\.com|fbcdn\.net|facebook\.net|messenger\.com)$/],
+  ['X', /(^|\.)(x\.com|twitter\.com|twimg\.com|t\.co)$/], ['TikTok', /(^|\.)(tiktok(cdn|v)?(-\w+)?\.com|byteoversea\.com|ibytedtos\.com)$/], ['Spotify', /(^|\.)(spotify\.com|scdn\.co|spotifycdn\.com)$/], ['Netflix', /(^|\.)(netflix\.com|nflxvideo\.net|nflximg\.net|nflxso\.net)$/],
+  ['ChatGPT', /(^|\.)(openai\.com|chatgpt\.com|oaistatic\.com|oaiusercontent\.com)$/], ['Claude', /(^|\.)(claude\.ai|anthropic\.com|claude\.com)$/], ['GitHub', /(^|\.)(github\.com|githubusercontent\.com|githubassets\.com|ghcr\.io)$/], ['Discord', /(^|\.)discord(app)?\.(com|net|gg|media)$/],
+  ['Steam', /(^|\.)(steampowered\.com|steamcommunity\.com|steamstatic\.com|steamcontent\.com|steamserver\.net)$/], ['LinkedIn', /(^|\.)(linkedin\.com|licdn\.com)$/], ['Reddit', /(^|\.)(reddit\.com|redd\.it|redditmedia\.com|redditstatic\.com)$/], ['Microsoft', /(^|\.)(microsoft\.com|windows\.com|windowsupdate\.com|office\.(com|net)|office365\.com|live\.com|msn\.com|bing\.com|skype\.com|azureedge\.net|msftconnecttest\.com|visualstudio\.com)$/],
+  ['Apple', /(^|\.)(apple\.com|icloud\.com|mzstatic\.com|apple-dns\.net|aaplimg\.com|icloud-content\.com)$/], ['Google', /(^|\.)(google(\.com?)?\.\w+|googleapis\.com|gstatic\.com|googleusercontent\.com|gvt\d\.com|android\.com|google-analytics\.com|googletagmanager\.com|doubleclick\.net|googlesyndication\.com|app-measurement\.com)$/]];
+const appOf = host => (APP_OF.find(([, rx]) => rx.test(host)) || [''])[0];
+let seen = null; // the open activity popup: { id, tab, sites, last, missing }
+async function askActivity(id) {
+  seen = { id, tab: seen && seen.id === id ? seen.tab : 'sites' };
+  drawActivity();
+  const mine = seen, on = data.servers.filter(s => known(s) && s.online);
+  const got = await Promise.allSettled(on.map(s => call('activity', { server: s.id, id }))), good = got.filter(x => x.status === 'fulfilled').map(x => x.value);
+  if (seen !== mine) return; // closed, or asked again
+  const sites = {};
+  good.flatMap(x => x.sites).forEach(([host, count, at]) => { const was = sites[host] || [0, 0]; sites[host] = [was[0] + count, Math.max(was[1], at)]; });
+  Object.assign(seen, { sites: Object.entries(sites).sort((a, b) => b[1][0] - a[1][0]), last: good.flatMap(x => x.last).sort((a, b) => b[0] - a[0]).slice(0, 100), missing: data.servers.length - good.length });
+  drawActivity();
+}
+function drawActivity() {
+  const p = person(seen.id);
+  if (!p) return question.close();
+  const { sites, last, tab } = seen, TIME = new Intl.DateTimeFormat(L('fa-IR-u-ca-persian', 'en-GB'), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  const total = sites ? sites.reduce((a, [, x]) => a + x[0], 0) : 0, apps = {};
+  (sites || []).forEach(([host, x]) => { const a = appOf(host); if (a) apps[a] = (apps[a] || 0) + x[0]; });
+  const top = Object.entries(apps).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const line = (host, a, b) => `<li class="visit"><span class="visit-site"><bdi dir="ltr">${esc(host)}</bdi>${appOf(host) ? `<span class="small"><bdi>${appOf(host)}</bdi></span>` : ''}</span><span class="small num">${a}</span><span class="small num">${b}</span></li>`;
+  const body = !sites ? `<div class="stack stack--wide" aria-busy="true">${sk('wide').repeat(5)}</div>`
+    : !sites.length ? `<p class="note">${p.log ? L('هنوز چیزی ثبت نشده. چند ثانیه بعد از باز کردن یه سایت، اینجا دیده می‌شه.', 'Nothing yet. A site shows up here a few seconds after it is opened.') : L('ثبت فعالیت این کاربر خاموشه.', 'Activity of this user is not recorded.')}</p>`
+    : `${top.length ? `<section class="stack stack--wide"><h3>${L('بیشترین برنامه‌ها', 'Most used apps')}</h3><ul class="bars">${top.map(([a, c]) => `<li><bdi>${a}</bdi><progress value="${c}" max="${top[0][1]}" aria-hidden="true"></progress><span class="small num">${n(Math.max(1, c / total * 100))}${L('٪', '%')}</span></li>`).join('')}</ul></section>` : ''}
+      <div class="tabs" role="group">${[['sites', L('پربازدیدترین‌ها', 'Most opened')], ['last', L('آخرین‌ها', 'Latest')]].map(([k, t]) => `<button type="button" data-act="activity-tab" data-tab="${k}" aria-pressed="${k === tab}">${t}</button>`).join('')}</div>
+      <ul class="visits">${tab === 'sites' ? sites.slice(0, 100).map(([host, x]) => line(host, n(x[0]) + L(' بار', x[0] === 1 ? ' time' : ' times'), ago(x[1]))).join('') : last.map(x => line(x[1], `<bdi dir="ltr">${esc(x[3])}</bdi>`, TIME.format(new Date(x[0] * 1000)))).join('')}</ul>`;
+  const at = question.open ? question.scrollTop : 0;
+  question.innerHTML = `<div class="popup-in"><div class="head"><div class="who">${avatar(p, sum(p.id).online)}<h2 id="ask-title">${L('فعالیت ', 'Activity of ')}<bdi>${esc(p.name)}</bdi></h2></div><div class="actions"><button type="button" class="ibtn" data-act="activity" data-id="${p.id}" title="${L('تازه کردن', 'Refresh')}" aria-label="${L('تازه کردن', 'Refresh')}">${sites ? icon('refresh') : spin}</button>${closer()}</div></div>
+    <div class="row"><div class="stack"><strong>${L('ثبت سایت‌ها و آدرس‌ها', 'Record sites and addresses')}</strong><p class="small">${L('یک هفته روی سرورهای خودت می‌مونه. توی صفحهٔ خود کاربر هم نوشته می‌شه که روشنه. با عوض کردنش، ممکنه اتصال همه یه لحظه قطع و وصل بشه.', 'Kept for a week on your own servers. The page of the user says that it is on. Changing it can reconnect everyone for a moment.')}</p></div><button class="switch" role="switch" aria-checked="${p.log}" aria-label="${L('ثبت سایت‌ها و آدرس‌ها', 'Record sites and addresses')}" data-act="activity-log" data-id="${p.id}"></button></div>
+    ${body}${seen.missing ? `<p class="small">${L('یکی از سرورها جواب نداد و فعالیتش اینجا نیست.', 'One server did not answer, so its part is missing.')}</p>` : ''}
+    <p class="small">${L('سرور فقط آدرس‌ها رو می‌بینه، نه محتوا رو. اسم برنامه‌ها از روی آدرس حدس زده می‌شه.', 'A server sees addresses, not contents. App names are guessed from the address.')}</p>
+    ${sites && sites.length ? `<div class="actions"><button type="button" class="btn btn--quiet" data-act="activity-clear" data-id="${p.id}">${icon('trash')}${L('پاک کردن سابقه', 'Clear history')}</button></div>` : ''}</div>`;
+  question.className = 'popup';
+  if (!question.open) question.showModal();
+  question.scrollTop = at;
+}
+question.addEventListener('close', () => { seen = null; });
 const ASK = {
   delete: d => [L('حذف ', 'Delete ') + `<bdi>${esc(person(d.id).name)}</bdi>${L('؟', '?')}`, L('اتصالش قطع می‌شه و لینکش دیگه کار نمی‌کنه. برنمی‌گرده.', 'They are disconnected and their link stops working. This cannot be undone.'), L('حذف کن', 'Delete'), () => act('people/delete', { id: d.id })],
   reset: d => [L('مصرف ', 'Reset the usage of ') + `<bdi>${esc(person(d.id).name)}</bdi>${L(' صفر بشه؟', '?')}`, L('حجمش از نو حساب می‌شه. روزهاش عوض نمی‌شه.', 'Their data starts from zero. The days stay as they are.'), L('صفر کن', 'Reset'), () => act('people/edit', { id: d.id, reset: 1 })],
@@ -276,13 +357,14 @@ popup.addEventListener('click', e => {
 });
 // Everyone who is connected right now, on any server.
 function onlineStrip() {
-  const on = data.people.filter(p => sum(p.id).online);
-  return `<section class="online" aria-label="${L('کاربرهای آنلاین', 'Online users')}"><h2>${on.length ? n(on.length) + L(' نفر الان وصله', ' online now') : L('الان کسی وصل نیست', 'Nobody is online now')}</h2>${on.length ? `<ul>${on.map(p => `<li><a href="#users">${avatar(p, true)}<bdi>${esc(p.name)}</bdi><span class="small num">${devices(Math.max(1, p.devices.filter(d => d.ok).length))}</span></a></li>`).join('')}</ul>` : ''}</section>`;
+  const on = data.people.filter(p => sum(p.id).online), wait = !on.length && young(15), name = L('کاربرهای آنلاین', 'Online users');
+  if (wait) return `<section class="online" aria-label="${name}" aria-busy="true"><h2>${L('کی وصله؟', 'Who is online?')}</h2>${sk('wide')}</section>`;
+  return `<section class="online" aria-label="${name}"><h2>${on.length ? n(on.length) + L(' نفر الان وصله', ' online now') : L('الان کسی وصل نیست', 'Nobody is online now')}</h2>${on.length ? `<ul>${on.map((p, i) => `<li><a href="#users">${avatar(p, true)}<bdi>${esc(p.name)}</bdi><span class="small num">(${devices(Math.max(1, p.devices.filter(d => d.ok).length))})</span></a>${i < on.length - 1 ? L('،', ',') : ''}</li>`).join('')}</ul>` : ''}</section>`;
 }
 const SCREENS = {
   overview() {
     const [kind, text, more] = health(), closed = foreign().filter(known).flatMap(s => iran() && s.online ? s.closed : []);
-    return `<section class="card"><div class="stack"><h1 class="${kind === 'bad' ? 'bad' : ''}">${text}</h1>${more ? `<p class="note">${more}</p>` : ''}</div>${routeLine()}</section>${moved()}${onlineStrip()}
+    return `<section class="card"><div class="stack"><h1 class="${kind === 'bad' ? 'bad' : ''}">${text}</h1>${more ? `<p class="note">${more}</p>` : ''}</div>${routeLine()}</section>${moved()}${quotaWarning()}${onlineStrip()}
       ${closed.length ? `<p class="callout callout--warn">${L('این پورت‌های سرور ایران بسته‌ست. توی فایروال آروان بازشون کن:', 'These ports of the Iran server are closed from outside. Open them in the ArvanCloud firewall:')} ${ltr('TCP ' + closed.join(', '))}</p>` : ''}
       <div class="pair">${data.servers.map(serverCard).join('')}</div>${siteTest()}`;
   },
@@ -296,13 +378,13 @@ const SCREENS = {
     const rows = people.map(p => {
       const u = sum(p.id), left = p.expires ? Math.max(0, Math.ceil((p.expires - Date.now() / 1000) / 86400)) : p.wait || null, used = p.devices.filter(d => d.ok).length, cut = p.devices.length - used;
       const rest = Math.max(0, p.quota - p.used), low = p.quota && rest <= p.quota / 10;
-      const page = (trusted || at).pages + p.token, sub = trusted ? `${trusted.pages}${p.token}/sub` : '';
+      const sub = trusted ? `${trusted.pages}${p.token}/sub` : '';
       const state = !p.on ? L('خاموش', 'Off') : !p.active ? `<span class="bad">${L('اعتبارش تموم شده', 'Plan ended')}</span>` : u.online ? `<span class="ok">${L('وصله', 'Online')}${used ? L('، ', ', ') + devices(used) : ''}</span>${cut ? `<span class="bad">${L('، ', ', ')}${n(cut)}${L(' دستگاه اضافه بسته شد', ' over the limit')}</span>` : ''}` : u.seen ? ago(u.seen) : L('هنوز وصل نشده', 'Never connected');
       const volume = p.quota ? `<div class="left"><strong>${size(rest)}</strong><span class="small">${L('مونده از ', 'left of ')}${size(p.quota)}</span></div><progress class="${low ? 'low' : ''}" value="${rest}" max="${p.quota}" aria-label="${L('حجم باقی‌مونده', 'Data left')}"></progress>`
         : `<div class="left"><strong>${L('نامحدود', 'Unlimited')}</strong></div><span class="small">${L('مصرف: ', 'Used: ')}${size(p.used)}</span>`;
       const time = left === null ? `<div class="left"><strong>${L('نامحدود', 'Unlimited')}</strong></div>` : `<div class="left"><strong class="${left <= 3 ? 'bad' : ''}">${n(left)}${L(' روز', left === 1 ? ' day' : ' days')}</strong></div><span class="small">${p.wait ? L('از اولین اتصال', 'from the first connection') : L('تا ', 'until ') + DATE.format(new Date(p.expires * 1000))}</span>`;
-      const qr = (id, label) => tool('qr', L('کد QR', 'QR code'), `data-act="qr" data-id="${id}" data-label="${esc(label)}" aria-haspopup="dialog"`);
-      const buttons = `<button class="btn" data-act="links" data-id="${p.id}" aria-haspopup="dialog"${p.on ? '' : ' disabled'}>${icon('link')}${L('لینک‌ها', 'Links')}</button>${p.on ? tool('copy', L('کپی لینک صفحهٔ کاربر', 'Copy the link of the user page'), `data-act="copy" data-text="${esc(page)}"`) : ''}${tool('trash', L('حذف', 'Delete'), `data-act="ask" data-what="delete" data-id="${p.id}" aria-haspopup="dialog"`)}${tool('details', `${L('جزئیات', 'Details')} ${esc(p.name)}`, `data-act="details" data-id="${p.id}" aria-haspopup="dialog"`)}`;
+      const qr = (id, label, text) => tool('qr', L('کد QR', 'QR code'), `data-act="qr" data-src="api/qr/${id}.svg" data-label="${esc(label)}" data-text="${esc(text)}" aria-haspopup="dialog"`);
+      const buttons = `<button class="btn" data-act="links" data-id="${p.id}" aria-haspopup="dialog"${p.on ? '' : ' disabled'}>${icon('link')}${L('لینک‌ها', 'Links')}</button>${tool('log', L('فعالیت ', 'Activity of ') + esc(p.name), `data-act="activity" data-id="${p.id}" aria-haspopup="dialog"`)}${tool('trash', L('حذف', 'Delete'), `data-act="ask" data-what="delete" data-id="${p.id}" aria-haspopup="dialog"`)}${tool('details', `${L('جزئیات', 'Details')} ${esc(p.name)}`, `data-act="details" data-id="${p.id}" aria-haspopup="dialog"`)}`;
       const row = `<tr class="user${p.on ? '' : ' off'}"><th scope="row"><div class="who">${avatar(p, u.online)}<div class="stack"><h3><bdi>${esc(p.name)}</bdi></h3><span class="small">${state}</span></div></div></th>
         <td class="num" data-label="${L('حجم', 'Data')}">${volume}</td><td class="num" data-label="${L('زمان', 'Time')}">${time}</td>
         <td class="user-on"><button class="switch" role="switch" aria-checked="${p.on}" aria-label="${L('فعال بودن ', 'Enable ')}${esc(p.name)}" data-act="toggle" data-id="${p.id}"></button></td><td class="user-do"><div class="actions">${buttons}</div></td></tr>`;
@@ -314,12 +396,12 @@ const SCREENS = {
           <dl class="facts facts--plain"><div><dt>${L('کل مصرف', 'Used')}</dt><dd class="num">${size(p.used)}</dd></div><div><dt>${L('دانلود', 'Download')}</dt><dd class="num">${size(io[0])}</dd></div><div><dt>${L('آپلود', 'Upload')}</dt><dd class="num">${size(io[1])}</dd></div></dl>
           <form class="form" data-form="people/edit" data-id="${p.id}"><div class="field"><label for="name${p.id}">${L('اسم', 'Name')}</label><input id="name${p.id}" name="name" maxlength="40" autocomplete="off" value="${esc(p.name)}" required></div>${limitFields(p.id, p)}<button class="btn">${L('ذخیره', 'Save')}</button><button type="button" class="btn btn--quiet" data-act="ask" data-what="reset" data-id="${p.id}" aria-haspopup="dialog">${L('صفر کردن مصرف', 'Reset usage')}</button>${error}</form></section>
         <section class="stack stack--wide"><h4>${icon('link')}${L('لینک اشتراک', 'Subscription link')}</h4>
-          ${sub ? `<p class="note">${L('همهٔ سرورها رو یکجا به برنامه اضافه می‌کنه و حجم و روز باقی‌مونده رو نشون می‌ده.', 'Adds every server to the app at once and shows the data and days left.')}</p><div class="linkbox"><code dir="ltr">${esc(sub)}</code>${tool('copy', L('کپی لینک اشتراک', 'Copy subscription link'), `data-act="copy" data-text="${esc(sub)}"`)}${qr(`${p.id}/sub/sub`, L('لینک اشتراک', 'Subscription link'))}</div>${spare.map(s => `<p class="small">${L('زاپاس، اگه لینک بالا باز نشد (', 'Spare, if the link above does not open (')}${title(s)}${L('):', '):')}</p><div class="linkbox"><code dir="ltr">${esc(s.pages + p.token + '/sub')}</code>${tool('copy', L('کپی لینک زاپاس', 'Copy spare link'), `data-act="copy" data-text="${esc(s.pages + p.token + '/sub')}"`)}</div>`).join('')}` : `<p class="note">${L('برای لینک اشتراک باید دامنه داشته باشی. از بخش ', 'A subscription link needs a domain with SSL. Connect one in ')}<a href="#settings">${TITLES.settings()}</a>${L(' اضافه‌ش کن.', '.')}</p>`}</section>
+          ${sub ? `<p class="note">${L('همهٔ سرورها رو یکجا به برنامه اضافه می‌کنه و حجم و روز باقی‌مونده رو نشون می‌ده.', 'Adds every server to the app at once and shows the data and days left.')}</p><div class="linkbox"><code dir="ltr">${esc(sub)}</code>${tool('copy', L('کپی لینک اشتراک', 'Copy subscription link'), `data-act="copy" data-text="${esc(sub)}"`)}${qr(`${p.id}/sub/sub`, L('لینک اشتراک', 'Subscription link'), sub)}</div>${spare.map(s => `<p class="small">${L('زاپاس، اگه لینک بالا باز نشد (', 'Spare, if the link above does not open (')}${title(s)}${L('):', '):')}</p><div class="linkbox"><code dir="ltr">${esc(s.pages + p.token + '/sub')}</code>${tool('copy', L('کپی لینک زاپاس', 'Copy spare link'), `data-act="copy" data-text="${esc(s.pages + p.token + '/sub')}"`)}</div>`).join('')}` : `<p class="note">${L('برای لینک اشتراک باید دامنه داشته باشی. از بخش ', 'A subscription link needs a domain with SSL. Connect one in ')}<a href="#settings">${TITLES.settings()}</a>${L(' اضافه‌ش کن.', '.')}</p>`}</section>
         <section class="stack stack--wide detail-all"><div class="head"><h4>${icon('phone')}${L('دستگاه‌های وصل', 'Connected devices')}</h4><span class="small num">${n(used)}${p.limit ? L(' از ', ' of ') + n(p.limit) : ''}</span></div>
           ${p.devices.length ? `<ul class="devices">${p.devices.map(d => `<li>${ltr(d.ip)}<span class="small">${L('وصل به ', 'on ')}${titleOf(d.from)}</span><span class="small num">${L('از ', 'for ')}${span(Date.now() / 1000 - d.since)}${L(' پیش', '')}</span>${d.ok ? mark(true, L('وصله', 'Connected')) : mark(false, L('بسته شد، بیشتر از سقفه', 'Blocked, over the limit'))}</li>`).join('')}</ul>` : `<p class="note">${L('الان هیچ دستگاهی وصل نیست.', 'No device is connected now.')}</p>`}
           <p class="small">${L('هر آی‌پی یه دستگاه حساب می‌شه. پس چند گوشی روی یه وای‌فای، یکی دیده می‌شن.', 'Each IP counts as one device, so phones on the same Wi-Fi count as one.')}</p></section>
         <section class="stack stack--wide detail-all"><div class="head"><h4>${icon('protocols')}${L('کانفیگ‌ها', 'Configs')}</h4>${p.groups.length > 1 ? `<div class="tabs" role="group" aria-label="${L('مسیر', 'Route')}">${p.groups.map(x => `<button type="button" data-act="pick" data-id="${p.id}" data-from="${esc(x.from)}" aria-pressed="${x === g}">${name(x)}</button>`).join('')}</div>` : ''}</div>
-          ${g.links.length ? `<ul class="tiles">${g.links.map(l => { const id = `${p.id}/${g.from}/${l.key}`; return `<li class="tile"><span class="chip">${icon(l.key)}</span><div class="stack"><strong><bdi>${NAME[l.key]}</bdi></strong><span class="small">${ltr(data.ports[l.key].net.toUpperCase() + ' ' + data.ports[l.key].port)}</span></div>${tool('copy', L('کپی ', 'Copy ') + NAME[l.key], `data-act="copy" data-text="${esc(l.text)}"`)}${qr(id, NAME[l.key])}</li>`; }).join('')}</ul>` : ''}</section></div></div>`;
+          ${g.links.length ? `<ul class="tiles">${g.links.map(l => { const id = `${p.id}/${g.from}/${l.key}`; return `<li class="tile"><span class="chip">${icon(l.key)}</span><div class="stack"><strong><bdi>${NAME[l.key]}</bdi></strong><span class="small">${ltr(data.ports[l.key].net.toUpperCase() + ' ' + data.ports[l.key].port)}</span></div>${tool('copy', L('کپی ', 'Copy ') + NAME[l.key], `data-act="copy" data-text="${esc(l.text)}"`)}${qr(id, NAME[l.key], l.text)}</li>`; }).join('')}</ul>` : ''}</section></div></div>`;
       return row;
     }).join('');
     const count = data.people.filter(p => sum(p.id).online).length;
@@ -351,7 +433,7 @@ const SCREENS = {
     const on = data.servers.filter(s => known(s) && s.online);
     const result = (s, k) => {
       const r = s.test.protocols.find(x => x.key === k && x.from === s.id);
-      return !s.protocols[k].ready ? '' : !r ? `<span class="small">${L('هنوز تست نشده', 'Not tested')}</span>` : r.ms === null ? mark(false, L('وصل نشد', 'Failed')) : mark(true, ms(r.ms));
+      return !s.protocols[k].ready ? '' : testing ? sk() : !r ? `<span class="small">${L('هنوز تست نشده', 'Not tested')}</span>` : r.ms === null ? mark(false, L('وصل نشد', 'Failed')) : mark(true, ms(r.ms));
     };
     const cf = foreign().find(s => known(s) && s.online && s.cdn), ir = iran() && known(iran()) && iran().online ? iran() : null;
     return `<section class="card"><div class="head"><p class="note">${L('بهتره همه روشن باشن تا اگه یکی فیلتر شد، بقیه کار کنن. توی تست، سرور مثل یه گوشی با هر پروتکل وصل می‌شه.', 'Keep them all on, so there is another way if one gets blocked. The test connects with each protocol like a phone would.')}</p>${testButton()}</div>
@@ -359,7 +441,7 @@ const SCREENS = {
       <section class="card"><div class="stack"><h2>${L('سایت پوششی Reality', 'Reality disguise site')}</h2><p class="note">${L('Reality خودش رو جای این سایت جا می‌زنه. اگه از کار افتاد، یه سایت معروف دیگه که توی ایران بازه بنویس. لینک‌ها عوض می‌شن و لینک اشتراک خودش به‌روز می‌شه.', 'If Reality gets blocked, enter another well-known site that opens in Iran. It is checked before saving, and links change.')}</p></div>
         ${on.map(s => `<form class="form" data-form="sni" data-server="${esc(s.id)}"><div class="field"><label for="sni-${esc(s.id)}">${title(s)}</label><input id="sni-${esc(s.id)}" name="sni" dir="ltr" required value="${esc(s.sni)}"></div><button class="btn">${L('ذخیره', 'Save')}</button>${error}</form>`).join('')}</section>
       ${cf ? `<section class="card"><div class="stack"><h2>${L('آی‌پی تمیز کلودفلر', 'Clean Cloudflare IP')}</h2><p class="note">${L('اگه کلودفلر کند شد، یه آی‌پی سریع‌تر پیدا کن. جستجو از داخل ایران انجام می‌شه و لینک WebSocket با همون وصل می‌شه.', 'The WebSocket link of the foreign server connects through this address. The search runs inside the Iran server.')}</p></div>
-        <form class="form" data-form="clean" data-server="${esc(cf.id)}"><div class="field"><label for="clean">${L('آی‌پی', 'IP')}</label><input id="clean" name="clean" dir="ltr" placeholder="104.16.0.1" value="${esc(cf.clean)}"></div><button class="btn btn--primary">${L('ذخیره', 'Save')}</button>${ir ? `<button type="button" class="btn" data-act="scan"${scanning ? ' disabled' : ''}>${scanning ? L('در حال جستجو', 'Searching') : L('پیدا کردن آی‌پی سریع', 'Find the fastest')}</button>` : ''}${error}</form>
+        <form class="form" data-form="clean" data-server="${esc(cf.id)}"><div class="field"><label for="clean">${L('آی‌پی', 'IP')}</label><input id="clean" name="clean" dir="ltr" placeholder="104.16.0.1" value="${esc(cf.clean)}"></div><button class="btn btn--primary">${L('ذخیره', 'Save')}</button>${ir ? `<button type="button" class="btn" data-act="scan"${scanning ? ' disabled' : ''}>${scanning ? spin + L('در حال جستجو', 'Searching') : L('پیدا کردن آی‌پی سریع', 'Find the fastest')}</button>` : ''}${error}</form>
         ${ir && ir.scan.at ? (ir.scan.ips.length ? `<ul class="configs">${ir.scan.ips.map(x => `<li class="config">${ltr(x.ip)}<div class="actions">${ms(x.ms)}<button class="btn" data-act="clean" data-server="${esc(cf.id)}" data-ip="${esc(x.ip)}">${L('استفاده', 'Use')}</button></div></li>`).join('')}</ul>` : `<p class="note">${L('هیچ آی‌پی‌ای جواب نداد. بعداً دوباره امتحان کن.', 'No address answered. Try again later.')}</p>`) : ''}</section>` : ''}`;
   },
   settings() {
@@ -376,7 +458,7 @@ const SCREENS = {
     const STATE = { ready: () => `<span class="ok">${L('آماده‌ست', 'Ready')}</span>`, running: () => L('در حال راه‌اندازی', 'Setting up'), failed: () => `<span class="bad">${L('اجرا نشد. اسم ایمیج رو چک کن، حذفش کن و دوباره بساز.', 'Failed. Check the image name, remove it and add it again.')}</span>`, silent: () => `<span class="bad">${L('جواب نمی‌ده', 'Not answering')}</span>` };
     const KIND = { showcase: () => L('سایت آماده', 'Ready-made'), files: () => L('فایل ZIP', 'ZIP file'), docker: () => L('ایمیج داکر', 'Docker image'), port: () => L('پورت', 'Port') };
     const HELP = {
-      showcase: () => L('یه سایت نمونه‌کارِ طراحی وب که همین الان آماده‌ست. روی دامنهٔ اصلیت بذارش تا هر کی بازش کرد یه سایت معمولی ببینه، نه پنل.', 'A finished web design portfolio. Put it on your main domain, so visitors see an ordinary website and not a panel.'),
+      showcase: () => L('یه سایت ابزار فارسی که واقعاً کار می‌کنه: تقویم، تبدیل تاریخ، عدد به حروف و مرتب کردن متن. روی دامنهٔ اصلیت بذارش تا هر کی بازش کرد یه سایت معمولی ببینه، نه پنل.', 'A working site with Persian tools: calendar, date converter, numbers in words and text cleaner. Put it on your main domain, so visitors see an ordinary website and not a panel.'),
       files: () => L('فایل‌های سایتت رو ZIP کن و بفرست. باید index.html داخلش باشه.', 'Zip your site files and send them. There must be an index.html inside.'),
       docker: () => L('اسم ایمیج رو بنویس. داکر خودش نصب می‌شه و سایت جدا از بقیه اجرا می‌شه.', 'Enter the image name. Docker is installed for you and the site runs on its own.'),
       port: () => L('برای برنامه‌ای که خودت از قبل روی سرور اجرا کردی.', 'For a program you already run on the server.'),
@@ -385,7 +467,7 @@ const SCREENS = {
     const root = home && home.domain.split('.').length > 2 ? home.domain.split('.').slice(1).join('.') : '';
     const siteForm = `<div class="seg seg--four" role="group" aria-label="${L('نوع سایت', 'Site type')}">${Object.keys(KIND).map(k => `<button type="button" data-act="kind" data-kind="${k}" aria-pressed="${k === siteKind}">${KIND[k]()}</button>`).join('')}</div><p class="note">${HELP[siteKind]()}</p>
       ${siteKind === 'files' && !here ? `<p class="note">${home ? `<a href="${esc(home.panel)}#settings" target="_blank" rel="noreferrer">${L('برای فرستادن فایل، پنل سرور ایران رو باز کن', 'To send a file, open the panel of the Iran server')}</a>` : ''}</p>` : `<form class="form" data-form="${siteKind === 'files' ? 'sites/upload' : 'sites/add'}" data-server="${home ? esc(home.id) : ''}"><div class="field"><label for="sd">${L('دامنهٔ سایت', 'Site domain')}</label><input id="sd" name="domain" dir="ltr" required placeholder="example.com" value="${siteKind === 'showcase' && !(home && home.sites.some(x => x.domain === root)) ? esc(root) : ''}"></div>
-        ${siteKind === 'showcase' ? `<input type="hidden" name="kind" value="showcase"><div class="field"><label for="sn">${L('اسم سایت', 'Site name')}</label><input id="sn" name="name" maxlength="60" placeholder="${L('استودیو نمونه', 'Sample Studio')}"></div><div class="field"><label for="sc">${L('راه تماس (ایمیل، شماره یا @اینستاگرام)', 'Contact (email, phone or @instagram)')}</label><input id="sc" name="contact" dir="ltr" maxlength="60" placeholder="hello@example.com"></div>` : ''}
+        ${siteKind === 'showcase' ? `<input type="hidden" name="kind" value="showcase"><div class="field"><label for="sn">${L('اسم سایت', 'Site name')}</label><input id="sn" name="name" maxlength="60" placeholder="${L('تقویم‌نما', 'My calendar')}"></div><div class="field"><label for="sc">${L('راه تماس (ایمیل، شماره یا @اینستاگرام)', 'Contact (email, phone or @instagram)')}</label><input id="sc" name="contact" dir="ltr" maxlength="60" placeholder="hello@example.com"></div>` : ''}
         ${siteKind === 'files' ? `<div class="field"><label for="sf">${L('فایل ZIP', 'ZIP file')}</label><input id="sf" name="file" type="file" accept=".zip" required></div>` : ''}
         ${siteKind === 'docker' ? `<input type="hidden" name="kind" value="docker"><div class="field"><label for="si">${L('اسم ایمیج', 'Image name')}</label><input id="si" name="image" dir="ltr" required placeholder="nginx:alpine"></div>` : ''}
         ${siteKind === 'docker' || siteKind === 'port' ? `<div class="field field--short"><label for="sp">${siteKind === 'docker' ? L('پورت داخل ایمیج', 'Port in the image') : L('پورت', 'Port')}</label><input id="sp" name="port" dir="ltr" inputmode="numeric" required placeholder="${siteKind === 'docker' ? 80 : 3001}"></div>` : ''}
@@ -415,7 +497,7 @@ function draw() {
     view.innerHTML = `<section class="card"><h1>${L('پنل به سرور وصل نمی‌شه', 'The panel cannot reach the server')}</h1><p class="note">${esc(failed[lang])}</p><div class="actions"><button class="btn btn--primary" data-act="retry">${L('دوباره', 'Try again')}</button></div></section>`;
     return;
   }
-  view.innerHTML = data ? (key === 'overview' || key === 'users' ? '' : `<h1>${TITLES[key]()}</h1>`) + SCREENS[key]() : '<div class="skeleton"></div>';
+  view.innerHTML = data ? (key === 'overview' || key === 'users' ? '' : `<h1>${TITLES[key]()}</h1>`) + SCREENS[key]() : `<div class="card" aria-busy="true"><span class="sk sk--title"></span>${sk('wide')}${sk('wide')}</div><div class="pair">${`<div class="card" aria-busy="true"><div class="gauges">${'<div class="gauge"><span class="sk sk--ring"></span></div>'.repeat(3)}</div>${sk('wide')}</div>`.repeat(2)}</div>`;
   decorate(view);
   showDetails();
 }
@@ -431,7 +513,7 @@ function decorate(view) {
 // ---------------------------------------------------------------- actions
 async function act(path, body, button, done) {
   busy = true;
-  if (button) button.disabled = true;
+  if (button) { button.disabled = true; button.classList.add('busy'); }
   try {
     data = await call(path, body);
     if (done) say(done);
@@ -439,7 +521,7 @@ async function act(path, body, button, done) {
     draw();
     return true;
   } catch (e) {
-    if (button) button.disabled = false;
+    if (button) { button.disabled = false; button.classList.remove('busy'); }
     if (e.message) {
       const slot = button && button.form && button.form.querySelector('.error');
       if (slot) { slot.textContent = e.text[lang]; slot.hidden = false; } else say(e.text[lang]);
@@ -466,12 +548,20 @@ const onAct = async e => {
   switch (d.act) {
     case 'copy': return copyText(d.text);
     case 'links': return askLinks(person(d.id));
-    case 'qr-here': {
-      const line = b.closest('.line'), open = line.querySelector('.qr');
-      question.querySelectorAll('.qr').forEach(x => x.remove()); // one code at a time, so a camera reads the right one
-      question.querySelectorAll('[data-act="qr-here"]').forEach(x => x.setAttribute('aria-expanded', x === b && !open));
-      if (!open) line.insertAdjacentHTML('beforeend', `<img class="qr" alt="${L('کد QR', 'QR code')}" src="${esc(d.src)}">`);
-      return;
+    case 'activity': return askActivity(d.id);
+    case 'activity-tab': seen.tab = d.tab; return drawActivity();
+    case 'activity-log':
+      b.disabled = true;
+      await act('people/log', { id: d.id });
+      return seen && drawActivity();
+    case 'activity-clear':
+      b.disabled = true;
+      await Promise.allSettled(data.servers.filter(s => known(s) && s.online).map(s => call('activity/clear', { server: s.id, id: d.id })));
+      return seen && askActivity(d.id);
+    case 'free': {
+      const m = data.servers.find(s => s.id === d.server).traffic.month;
+      return ask(L('ترافیک رایگان ماه', 'Free traffic of the month'), `<p class="note">${L('آروان ماهی ۲۵۰ گیگ دریافت رو برای کل حساب رایگان می‌ده و بقیه‌ش رو از کیف پول کم می‌کنه. اینجا فقط مصرف همین سرور شمرده می‌شه؛ اگه سرور دیگه‌ای هم داری، عدد کمتری بنویس.', 'ArvanCloud gives an account 250 GB of received traffic a month and charges the wallet for the rest. Only this server is counted here, so enter less if you have other servers.')}</p>
+        <form class="form" data-form="free" data-server="${esc(d.server)}"><div class="field"><label for="free-gb">${L('سقف رایگان (گیگ)', 'Free amount (GB)')}</label><input id="free-gb" name="gb" dir="ltr" inputmode="decimal" autocomplete="off" value="${m.free || ''}"></div><button class="btn btn--primary">${icon('save')}${L('ذخیره', 'Save')}</button>${error}</form>`);
     }
     case 'retry': return refresh();
     case 'test': return testAll();
@@ -483,7 +573,7 @@ const onAct = async e => {
       shown = d.id; draw();
       popup.className = 'popup popup--wide';
       return popup.showModal();
-    case 'qr': return ask(esc(d.label), `<img class="qr" alt="${L('کد QR', 'QR code')}" src="api/qr/${d.id}.svg">`);
+    case 'qr': return showCode(d.label, d.src, d.text);
     case 'ask': return ask(...ASK[d.what](d).map((x, i) => i === 1 ? `<p class="note">${x}</p>` : x));
     case 'protocol': return act('protocol', { server: d.server, key: d.key }, b);
     case 'clean': return act('clean', { server: d.server, clean: d.ip }, b, done);
@@ -506,6 +596,7 @@ const onAct = async e => {
 view.addEventListener('click', onAct);
 popup.addEventListener('click', onAct);
 question.addEventListener('click', onAct);
+code.addEventListener('click', onAct);
 document.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target, body = Object.fromEntries(new FormData(f));
@@ -524,6 +615,7 @@ document.addEventListener('submit', async e => {
   }
   const ok = await act(f.dataset.form, body, f.querySelector('button'), L('انجام شد', 'Done'));
   if (ok && f.dataset.form === 'people/add') popup.close();
+  if (ok && f.closest('#ask')) question.close();
 });
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-tool]');

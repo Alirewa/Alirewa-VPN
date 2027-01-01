@@ -5,13 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>{{title}} {{name}}</title>
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
 <script src="/assets/theme.js"></script>
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body data-copied="{{copied}}" data-copythis="{{copythis}}" data-yes="{{yes}}" data-no="{{no}}">
 <main class="person">
   <header class="head">
-    <div class="stack"><h1><bdi>{{name}}</bdi></h1><p id="me" class="me" role="status"></p></div>
+    <div class="stack"><h1><bdi>{{name}}</bdi></h1><p id="me" class="me sk" role="status"></p></div>
     <a class="btn btn--quiet" href="?lang={{otherlang}}" lang="{{otherlang}}">{{other}}</a>
   </header>
   {{over}}
@@ -32,6 +33,7 @@
     {{configs}}
   </section>
   <p class="small">{{lead}}</p>
+  {{log}}
 </main>
 <dialog class="popup popup--small" id="qr" aria-labelledby="qr-title">
   <div class="popup-in">

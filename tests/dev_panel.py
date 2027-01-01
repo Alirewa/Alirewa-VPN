@@ -2,6 +2,7 @@
 import base64, copy, json, os, sys, tempfile, time
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ["ALIREWA_ETC"] = tempfile.mkdtemp()
+os.environ["ALIREWA_ACTIVITY"] = os.environ["ALIREWA_ETC"] + "/activity.json"
 sys.path.insert(0, root + "/panel")
 sys.dont_write_bytecode = True
 import panel as P
@@ -42,7 +43,7 @@ def build(r, host):
         P.state.update(domain="de.example.com", cdn=True, clean="104.17.3.9")
         P.live.update(linked=["reality", "xhttp"], closed=[2054], cert=True)
     P.live["scan"] = {"at": 1, "ips": [{"ip": "104.17.3.9", "ms": 61}, {"ip": "172.66.1.20", "ms": 74}]} if r == "iran" else {"at": 0, "ips": []}
-    P.state["traffic"] = {"last": [0, 0], "days": {"2026-12-20": [int(6.1e10), int(6.4e10)]}}
+    P.state["traffic"] = {"last": [0, 0], "days": {time.strftime("%Y-%m-%d", time.gmtime(time.time() - d * 86400)): [int(2.3e10), int(2.4e10)] for d in range(25)}}
     P.live["test"] = {"running": False, "at": int(time.time()) - 600, "sites": [{"key": k, "direct": r != "iran", "vpn": True} for k, _ in P.TEST_SITES],
                       "protocols": [{"from": P.my_id(), "key": x, "ms": None if x == "hysteria" and r == "iran" else 90} for x in P.entry()["on"]] + ([{"from": "main", "key": x, "ms": 210 if x == "shadowsocks" else None} for x in P.PROTOCOLS] if r == "iran" else [])}
 
@@ -82,6 +83,18 @@ if os.environ.get("ALIREWA_FETCH"):  # real versions from GitHub
     P.tunnel_servers, keep, P.run = lambda: [], P.tunnel_servers, lambda cmd, **k: (lambda r: (r.returncode, r.stdout, r.stderr))(subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8"))
     P.fetch_apps()
     P.tunnel_servers, P.run = keep, lambda *a, **k: (0, "sample log line\n" * 5, "")
+now = int(time.time())
+visits = [("www.instagram.com", 212), ("scontent-fra3-1.cdninstagram.com", 340), ("rr3---sn-4g5ednsl.googlevideo.com", 188), ("149.154.167.51", 97), ("www.google.com", 64),
+          ("github.com", 41), ("x.com", 22), ("play.googleapis.com", 19), ("a-very-long-name-of-a-content-server.eu-central-1.example-cdn.net", 7), ("example.org", 1)]
+P.activity["days"][me["id"]] = {time.strftime("%Y-%m-%d", time.gmtime()): {h: [c, now - i * 400] for i, (h, c) in enumerate(visits)}}
+P.activity["last"][me["id"]] = [[now - i * 400, h, 443, "5.120.33.18"] for i, (h, _) in enumerate(visits)]
+me["log"] = 1
+real_remote, P.remote = P.remote, lambda server, name, body: (200, {"sites": [], "total": 0, "last": []}) if name == "activity" else real_remote(server, name, body)
+P.sample.update(cpu=4)
+if os.environ.get("ALIREWA_COLD"):  # what the first seconds after a start look like
+    P.peers.clear(); P.online.clear()
+    P.live.update(checked=0, exit_ip="", paths=[], test={"at": 0, "running": False, "protocols": [], "sites": []})
+    P.STARTED += 10 ** 6
 P.state["password"] = {**P.hash_password("preview-only"), "user": "admin", "at": 1}
 P.state["base"] = "dev"
 P.live["dns"] = False

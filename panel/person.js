@@ -36,15 +36,20 @@ document.addEventListener('click', e => {
   }
   if (d.qr) {
     $('#qr-title').textContent = d.name;
-    popup.querySelector('img').src = d.qr;
+    const img = popup.querySelector('img');
+    delete img.dataset.ready;
+    img.src = d.qr;
     $('#qr-copy').dataset.copy = d.text;
     popup.showModal();
   }
 });
+
+document.addEventListener('load', e => { if (e.target.matches('img.qr')) e.target.dataset.ready = ''; }, true);
+all('img.qr', x => { if (x.complete) x.dataset.ready = ''; });
 
 // Seen from the server: did this page load through the VPN?
 fetch(location.pathname.replace(/\/$/, '') + '/me').then(r => r.json()).then(r => {
   const me = $('#me');
   me.textContent = r.vpn ? words.yes : words.no;
   me.classList.toggle('ok', r.vpn);
-}).catch(() => {});
+}).catch(() => {}).finally(() => $('#me').classList.remove('sk'));

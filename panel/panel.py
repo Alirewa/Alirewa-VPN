@@ -5,6 +5,7 @@ Listens on 127.0.0.1 behind Caddy, which provides HTTPS. Runs as root because it
 writes the service configs and restarts them.
 """
 import base64
+import datetime
 import hashlib
 import hmac
 import html
@@ -51,9 +52,11 @@ DOMAIN_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a
 USER_RE = re.compile(r"[A-Za-z0-9_.-]{3,32}")
 
 # Limits of one person. 0 = none. wait: days that start with the first connection.
+# log: 1 = the sites this person opens are written down, and their own page says so.
 # period: the usage starts from zero again every so many days, counted from cycle.
-PLAN = {"quota": 0, "expires": 0, "start": 0, "devices": 2, "wait": 0, "period": 0, "cycle": 0}
+PLAN = {"quota": 0, "expires": 0, "start": 0, "devices": 2, "wait": 0, "period": 0, "cycle": 0, "log": 0}
 
+STARTED = time.time()
 lock = threading.RLock()
 state = {}
 live = {"paths": [], "exit_ip": "", "checked": 0, "cert": None, "dns": None, "ip6": None, "linked": None, "closed": [],
@@ -449,7 +452,9 @@ def users_config():
     else:
         out = {"tag": "out", "protocol": "freedom"}
     return {
-        "log": {"loglevel": "warning", "access": "none"},
+        # the visits are only written while somebody has that switched on
+        "log": {"loglevel": "info", "access": VISITS + "/access.log", "error": VISITS + "/error.log"} if any(
+            p["log"] for p in state["people"]) else {"loglevel": "warning", "access": "none"},
         "stats": {}, "api": {"tag": "api", "listen": f"127.0.0.1:{API}", "services": [
             "StatsService", "HandlerService", "RoutingService"]},
         "policy": {"levels": {"0": {"handshake": 8, "connIdle": 600,
@@ -538,13 +543,15 @@ def change_live(new):
 
 def apply_users():
     new, conf = ETC + "/users.new.json", users_config()
-    write_file(new, json.dumps(conf, indent=1), 0o640)
-    shutil.chown(new, "root", "alirewa-tunnel")
+    # tested without the log files: the test runs as root and would create them for itself
+    write_file(new, json.dumps({**conf, "log": {"loglevel": "warning"}}, indent=1), 0o640)
     code, out, err = run([APP + "/xray", "run", "-test", "-c", new])
     if code:
         os.unlink(new)
         sys.stderr.write((out + err)[-1500:] + "\n")
         raise Fail("این تغییر اعمال نشد و تنظیم قبلی سر جاشه.", "The change was refused. The previous settings stay active.")
+    write_file(new, json.dumps(conf, indent=1), 0o640)
+    shutil.chown(new, "root", "alirewa-tunnel")
     done = change_live(conf)
     os.replace(new, ETC + "/users.json")
     if not done and run(["systemctl", "restart", "alirewa-users"])[0]:
@@ -1127,8 +1134,9 @@ def watch_loop():
     while True:
         try:
             watch_devices()
+            read_visits()
         except Exception as e:  # the loop must survive any single failure
-            sys.stderr.write(f"watch_devices: {e!r}\n")
+            sys.stderr.write(f"watch_loop: {e!r}\n")
         time.sleep(5)
 
 
@@ -1136,7 +1144,7 @@ def monitor():
     n = 0
     while True:
         # every: number of 30-second ticks between runs
-        for job, every, first in ((follow_address, 1, 0), (collect_stats, 1, 0), (count_traffic, 2, 0), (enforce, 1, 0),
+        for job, every, first in ((follow_address, 1, 0), (collect_stats, 1, 0), (count_traffic, 2, 0), (save_visits, 2, 1), (enforce, 1, 0),
                                   (check_cert, 2, 0), (probe, 2, 0), (follow_servers, 1, 0), (check_dns, 4, 1),
                                   (keep_relays, 1, 0), (self_test, 720, 2),
                                   (fetch_apps, 20, 1), (find_country, 20, 0)):
@@ -1163,7 +1171,7 @@ def count_traffic():
         for i in (0, 1):
             day[i] += now[i] - t["last"][i] if now[i] >= t["last"][i] else now[i]
         t["last"] = now
-        for old in sorted(t["days"])[:-30]:
+        for old in sorted(t["days"])[:-40]:
             del t["days"][old]
         save()
 
@@ -1172,8 +1180,174 @@ def traffic():
     t = state.get("traffic")
     if not t or not t["days"]:
         return None
-    return {"in": sum(d[0] for d in t["days"].values()), "out": sum(d[1] for d in t["days"].values()),
-            "since": min(t["days"]), "days": len(t["days"])}
+    last, (since, until) = sorted(t["days"])[-30:], billing_month()
+    month = [d for d in t["days"] if d >= since.isoformat()]
+    return {"in": sum(t["days"][d][0] for d in last), "out": sum(t["days"][d][1] for d in last),
+            "since": last[0], "days": len(last),
+            "month": {"in": sum(t["days"][d][0] for d in month), "out": sum(t["days"][d][1] for d in month), "free": free_gb(),
+                      "since": since.isoformat(), "until": until.isoformat(), "from": min(month, default=since.isoformat())}}
+
+
+def free_gb():
+    """GB that this server may receive in a month for free. ArvanCloud gives 250 to an account. 0 = not counted."""
+    return state.get("free_gb", 250 if state["role"] == "iran" else 0)
+
+
+def jalali(d):
+    """Year, month and day in the Iranian calendar."""
+    n = 355666 + 365 * d.year + (d.year + (d.month > 2) + 3) // 4 - (d.year + (d.month > 2) + 99) // 100 \
+        + (d.year + (d.month > 2) + 399) // 400 + d.day + (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)[d.month - 1]
+    year, n = -1595 + 33 * (n // 12053), n % 12053
+    year, n = year + 4 * (n // 1461), n % 1461
+    if n > 365:
+        year, n = year + (n - 1) // 365, (n - 1) % 365
+    return (year, 1 + n // 31, 1 + n % 31) if n < 186 else (year, 7 + (n - 186) // 30, 1 + (n - 186) % 30)
+
+
+def billing_month(today=None):
+    """First day of this Iranian month and of the next one. Iranian clouds bill by it, in UTC."""
+    day, one = today or datetime.datetime.now(datetime.timezone.utc).date(), datetime.timedelta(1)
+    since = day - one * (jalali(day)[2] - 1)
+    later = since + one * 31
+    return since, later - one * (jalali(later)[2] - 1)
+
+
+# ------------------------------------------------------- what a person opens
+#
+# Off until the admin turns it on for somebody. Xray writes to memory (/run); every few seconds the
+# lines of those people are added up here and the rest is thrown away. A week is kept.
+
+VISITS = "/run/alirewa-users"
+ACTIVITY = os.environ.get("ALIREWA_ACTIVITY", "/var/lib/alirewa-activity.json")  # not in /etc, so no backup carries it
+VISIT_RE = re.compile(r"(\S+ \S+) from (?:tcp:|udp:)?(\S+):\d+ accepted (?:tcp|udp):(\S+):(\d+) \[([^\]]*)\](?: email: (\S+))?")
+activity = {"days": {}, "last": {}}  # days: person -> day -> site -> [connections, last time]; last: person -> newest first
+names_seen = {}  # address:port -> the name that was asked for
+places_read = {}  # log file -> (which file it was, how far it was read)
+
+
+def new_lines(name):
+    """What was added to a log since the last look. The file is emptied once it is big."""
+    try:
+        fd = os.open(f"{VISITS}/{name}", os.O_RDWR | os.O_NOFOLLOW)
+    except OSError:
+        return []
+    with os.fdopen(fd, "r+b") as f:
+        size, this = os.fstat(fd).st_size, os.fstat(fd).st_ino
+        was, at = places_read.get(name, (this, 0))
+        f.seek(at if was == this and at <= size else 0)
+        data = f.read(8 << 20)
+        end = data.rfind(b"\n") + 1
+        places_read[name] = (this, f.tell() - len(data) + end)
+        if size > 4 << 20:
+            f.truncate(0)
+            places_read[name] = (this, 0)
+    return data[:end].decode(errors="replace").splitlines()
+
+
+def read_visits():
+    with lock:
+        who = {p["id"] for p in state["people"] if p["log"]}
+    visits = new_lines("access.log")  # first this one: the names of its addresses are already in the other
+    asked = {}
+    for line in new_lines("error.log"):
+        if "[Warning]" in line or "[Error]" in line:
+            sys.stderr.write(line[20:400] + "\n")
+        m = re.search(r"\[(\d+)\] (?:.*\b(?:tcp|udp):(\S+:\d+)|.*sniffed domain: (\S+))", line)
+        if m and m.group(3) and m.group(1) in asked:
+            names_seen.pop(asked[m.group(1)], None)
+            names_seen[asked[m.group(1)]] = m.group(3)
+        elif m and m.group(2):
+            asked.setdefault(m.group(1), m.group(2))
+    for old in list(names_seen)[:-3000]:
+        del names_seen[old]
+    with lock:
+        for line in visits:
+            m = VISIT_RE.search(line)
+            if not m or m.group(6) not in who or m.group(5).endswith("block") or m.group(4) == "53":
+                continue
+            when, device, host, port, _, pid = m.groups()
+            at = int(time.mktime(time.strptime(when[:19], "%Y/%m/%d %H:%M:%S")))
+            site = names_seen.get(f"{host}:{port}", host).strip("[]").lower()[:120]
+            day = activity["days"].setdefault(pid, {}).setdefault(time.strftime("%Y-%m-%d", time.gmtime(at)), {})
+            day[site] = [day.get(site, [0])[0] + 1, at]
+            if len(day) > 600:
+                for x in sorted(day, key=lambda k: day[k][1])[:100]:
+                    del day[x]
+            device = "WireGuard" if device.startswith(WG_NET) else device.strip("[]")
+            activity["last"][pid] = [[at, site, int(port), device], *activity["last"].get(pid, [])][:200]
+        live["visits"] = bool(visits) or live.get("visits", False)
+
+
+def save_visits():
+    if live.pop("visits", False):
+        with lock:
+            clean_visits()
+            write_file(ACTIVITY, json.dumps(activity, ensure_ascii=False))
+
+
+def clean_visits():
+    """Forget what is older than a week, and people who were deleted."""
+    first, ids = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 6 * 86400)), {p["id"] for p in state["people"]}
+    for part in activity.values():
+        for pid in set(part) - ids:
+            del part[pid]
+    for days in activity["days"].values():
+        for day in [d for d in days if d < first]:
+            del days[day]
+    for pid, rows in activity["last"].items():
+        activity["last"][pid] = [x for x in rows if x[0] > time.time() - 7 * 86400]
+
+
+def load_visits():
+    try:
+        with open(ACTIVITY, encoding="utf-8") as f:
+            saved = json.load(f)
+        activity.update({k: saved[k] for k in activity})
+    except (OSError, ValueError, KeyError):
+        pass
+    for name in ("access.log", "error.log"):  # the panel restarted: do not count the same lines again
+        try:
+            x = os.stat(f"{VISITS}/{name}")
+            places_read[name] = (x.st_ino, x.st_size)
+        except OSError:
+            pass
+
+
+def act_activity(b):
+    """The sites of one person on this server, for the panel that asks."""
+    pid, sites = person(b.get("id"))["id"], {}
+    clean_visits()
+    for day in activity["days"].get(pid, {}).values():
+        for site, (count, at) in day.items():
+            was = sites.get(site, [0, 0])
+            sites[site] = [was[0] + count, max(was[1], at)]
+    top = sorted(sites.items(), key=lambda x: -x[1][0])[:150]
+    return {"sites": [[k, *v] for k, v in top], "total": len(sites), "last": activity["last"].get(pid, [])[:100]}
+
+
+def act_activity_clear(b):
+    pid = person(b.get("id"))["id"]
+    for part in activity.values():
+        part.pop(pid, None)
+    write_file(ACTIVITY, json.dumps(activity, ensure_ascii=False))
+
+
+def act_people_log(b):
+    p = person(b.get("id"))
+    p["log"], p["at"] = int(not p["log"]), now_ms()
+    commit()
+    share()
+
+
+def act_free(b):
+    try:
+        gb = float(b.get("gb") or 0)
+    except (TypeError, ValueError):
+        gb = -1
+    if not 0 <= gb <= 1000000:
+        raise Fail("ترافیک رو با عدد بنویس. اگه خالی بذاری شمرده نمی‌شه.", "The traffic must be a number. Empty means it is not counted.")
+    state["free_gb"] = gb
+    save()
 
 
 # --------------------------------------------------------- when an address changes
@@ -1324,7 +1498,7 @@ def machine():
             sample.update(new)
         disk = shutil.disk_usage("/")
         return {"cpu": sample.get("cpu", 0), "rx": sample.get("rx", 0), "tx": sample.get("tx", 0),
-                "ram": round(100 * (1 - mem["MemAvailable"] / mem["MemTotal"])), "ram_total": mem["MemTotal"] * 1024,
+                "ready": "cpu" in sample, "ram": round(100 * (1 - mem["MemAvailable"] / mem["MemTotal"])), "ram_total": mem["MemTotal"] * 1024,
                 "disk": round(100 * disk.used / disk.total), "disk_total": disk.total, "uptime": up}
     except (OSError, KeyError, ValueError):
         return {}
@@ -1422,11 +1596,11 @@ def overview():
         s["place"] = COUNTRIES.get(s["country"])
     servers.sort(key=lambda s: (s["role"] != "iran", s["id"]))
     found = all_devices()
-    return {"me": my_id(), "user": state["password"]["user"], "route": state["route"]["mode"], "label": state["label"]["text"], "servers": servers, "ports": {k: {"port": p, "net": n} for k, (p, n) in PROTOCOLS.items()},
+    return {"me": my_id(), "age": round(time.time() - STARTED), "user": state["password"]["user"], "route": state["route"]["mode"], "label": state["label"]["text"], "servers": servers, "ports": {k: {"port": p, "net": n} for k, (p, n) in PROTOCOLS.items()},
             "apps": {k: [{"name": a["name"], "icon": a["icon"], **app_links(a)} for a in v] for k, v in APPS.items()},
             "people": [{"id": p["id"], "name": p["name"], "on": p["on"], "token": p["token"],
                         "used": used(p), "quota": p["quota"], "expires": p["expires"], "active": allowed(p),
-                        "limit": p["devices"], "wait": p["wait"], "monthly": bool(p["period"]),
+                        "limit": p["devices"], "wait": p["wait"], "monthly": bool(p["period"]), "log": bool(p["log"]),
                         "renew": p["cycle"] + p["period"] * 86400 if p["period"] else 0,
                         "devices": [{"ip": "WireGuard" if d[2].startswith(WG_NET) else d[2], "since": d[0], "from": d[3], "ok": ok}
                                     for _, d, ok in device_list(p, found)],
@@ -1878,7 +2052,8 @@ def act_scan(b):
 
 ACTIONS = {
     "people/add": act_people_add, "people/toggle": act_people_toggle, "people/edit": act_people_edit,
-    "people/delete": act_people_delete, "label": act_label, "route": act_route,
+    "people/delete": act_people_delete, "people/log": act_people_log, "activity": act_activity,
+    "activity/clear": act_activity_clear, "free": act_free, "label": act_label, "route": act_route,
     "protocol": act_protocol, "sni": act_sni, "domain": act_domain, "clean": act_clean,
     "sites/add": act_site_add, "sites/delete": act_site_delete, "service": act_service, "tunnel/use": act_tunnel_use, "tunnel/open": act_tunnel_open,
     "tunnel/add": act_tunnel_add, "tunnel/remove": act_tunnel_remove, "tunnel/exit": act_exit,
@@ -1886,7 +2061,7 @@ ACTIONS = {
 }
 # What one panel may do on the other server. The family and the password travel by merge() instead.
 REMOTE = {"protocol", "sni", "domain", "clean", "sites/add", "sites/delete", "service", "tunnel/use", "tunnel/add",
-          "tunnel/remove", "tunnel/exit", "tunnel/open", "test", "scan"}
+          "tunnel/remove", "tunnel/exit", "tunnel/open", "test", "scan", "activity", "activity/clear", "free"}
 UNLOCKED = {"test", "scan"}  # slow and read-only, must not hold the lock
 
 
@@ -1894,14 +2069,14 @@ def dispatch(name, body):
     """Run an action on this server. Returns an HTTP status and the answer."""
     try:
         if name in UNLOCKED:
-            ACTIONS[name](body)
+            data = ACTIONS[name](body)
         else:
             with lock:
-                ACTIONS[name](body)
+                data = ACTIONS[name](body)
         if name.startswith("tunnel/"):
             threading.Timer(5, probe).start()
             threading.Timer(6, keep_relays).start()
-        return 200, {}
+        return 200, data if name == "activity" else {}
     except Fail as e:
         return 400, {"error": e.text}
     except (OSError, subprocess.SubprocessError) as e:
@@ -2083,6 +2258,7 @@ WORDS = {
            "install": "دانلود", "version": "نسخهٔ {}", "places": "هم‌زمان روی {} دستگاه کار می‌کنه.", "import": "افزودن به برنامه", "copyall": "کپی همه", "ways": "کانفیگ‌ها، تک‌تک", "waysnote": "اگه یکی وصل نشد، یکی دیگه رو امتحان کن.", "way": "مسیر",
            "iran": "از طریق ایران", "direct": "مستقیم به {}",
            "file": "دانلود فایل", "copy": "کپی", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن رو کپی کن",
+           "log": "مدیر، سایت‌ها و آدرس‌هایی که با این وی‌پی‌ان باز می‌کنی رو تا یک هفته می‌بینه.",
            "yes": "الان به وی‌پی‌ان وصلی", "no": "الان به وی‌پی‌ان وصل نیستی"},
     "en": {"dir": "ltr", "title": "Connect", "lead": "This page is only for you. Do not share its link.",
            "other": "فارسی", "otherlang": "fa", "device": "Device", "android": "Android", "ios": "iPhone",
@@ -2094,6 +2270,7 @@ WORDS = {
            "install": "Download", "version": "Version {}", "places": "Works on {} devices at the same time.", "import": "Import", "copyall": "Copy all", "ways": "Configs, one by one", "waysnote": "If one does not connect, try another.", "way": "Route",
            "iran": "Through Iran", "direct": "Direct to {}",
            "file": "Get file", "copy": "Copy", "qr": "QR code", "copied": "Copied", "copythis": "Copy this text",
+           "log": "The admin can see which sites and addresses you open through this VPN, for one week.",
            "yes": "This device is going through the VPN", "no": "This device is not connected to the VPN"},
 }
 
@@ -2129,6 +2306,7 @@ def person_page(p, lang):
         usage += f'<progress class="{"low" if left <= p["quota"] / 10 else ""}" value="{left}" max="{p["quota"]}" aria-label="{w["volume"]}"></progress>'
     if p["devices"]:
         usage += f'<p class="small">{w["places"].format(str(p["devices"]).translate(fa))}</p>'
+    log = f'<p class="small">{w["log"]}</p>' if p["log"] else ""
     over = "" if allowed(p) else f'<p class="callout callout--warn">{w["over"]}</p>'
     found, ends = all_links(p, True), dict(entries())
     everything = "\n".join(t for _, items in found for k, t in items if k != "wireguard")
@@ -2163,7 +2341,7 @@ def person_page(p, lang):
         groups += f'<ul class="lines"{f" data-from={chr(34)}{where}{chr(34)}" if len(found) > 1 else ""}>{"".join(rows)}</ul>'
     if len(found) > 1:
         groups = f'<div class="tabs" role="group" aria-label="{w["way"]}">{tabs}</div>{groups}'
-    values = {**w, "lang": lang, "guides": guides, "configs": groups, "subscribe": subscribe, "usage": usage, "over": over,
+    values = {**w, "lang": lang, "guides": guides, "configs": groups, "subscribe": subscribe, "usage": usage, "over": over, "log": log,
               "all": copy(everything, w["copyall"], "" if sub else " btn--primary") if everything else "",
               "how": w["appsnote"] if sub else w["appscopy"], "name": html.escape(p["name"])}
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], page)
@@ -2252,7 +2430,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/assets/(flags/([a-z]{2})\.svg)", path)
         if m and m.group(2).upper() in COUNTRIES:
             return self.asset(m.group(1))
-        m = re.fullmatch(r"/assets/([a-z0-9]+\.(?:css|js|woff2|png))", path)
+        m = re.fullmatch(r"/assets/([a-z0-9]+\.(?:css|js|woff2|png|svg))", path)
         if m:
             return self.asset(m.group(1))
         m = re.fullmatch(r"/u/([\w-]{20,40})(/.*)?", path)
@@ -2263,7 +2441,7 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = None
 
     def asset(self, name):
-        if name not in ("index.html", "app.css", "app.js", "icons.js", "theme.js", "person.js", "vazirmatn.woff2") \
+        if name not in ("index.html", "app.css", "app.js", "icons.js", "theme.js", "person.js", "icon.svg", "vazirmatn.woff2") \
                 and name not in ICONS and not name.startswith("flags/"):
             return self.reply(404, "404")
         with open(os.path.join(WEB, name), "rb") as f:
@@ -2347,7 +2525,7 @@ class Handler(BaseHTTPRequestHandler):
             code, data = dispatch(name, body) if target == my_id() else remote(target, name, body)
         except Fail as e:
             code, data = 400, {"error": e.text}
-        if code != 200:
+        if code != 200 or name == "activity":
             return self.json(code, data)
         with lock:
             return self.json(200, overview())
@@ -2430,6 +2608,9 @@ def main():
         load()
         apply_users()
         apply_caddy()
+        for x in state["sites"]:  # an update may bring a better ready-made site
+            if x["kind"] == "showcase":
+                showcase_files(x["domain"], x["name"], x["contact"])
         save()
     elif cmd == "host":
         load()
@@ -2467,6 +2648,7 @@ def main():
         load()
         check_cert()
         load_apps()
+        load_visits()
         for f in (monitor, watch_loop):
             threading.Thread(target=f, daemon=True).start()
         ThreadingHTTPServer.daemon_threads = True

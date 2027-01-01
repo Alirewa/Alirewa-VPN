@@ -3,81 +3,60 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{name}} | طراحی سایت برای کسب‌وکارهای کوچک</title>
-<meta name="description" content="{{name}} برای کافه، فروشگاه و مطب، سایت فارسی سبک و مرتب طراحی می‌کند. نمونه‌ها را همین‌جا امتحان کنید.">
+<title>{{name}} | تقویم، تبدیل تاریخ و ابزار متن فارسی</title>
+<meta name="description" content="تقویم امروز، تبدیل تاریخ شمسی و میلادی، فاصلهٔ دو تاریخ، نوشتن مبلغ به حروف و مرتب کردن متن فارسی.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preload" href="vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="proof">
-  <div class="container">
-    <nav class="head" aria-label="بخش‌های سایت">
-      <a class="name" href="/"><bdi>{{name}}</bdi></a>
-      <div class="links"><a href="#work">نمونه‌ها</a><a href="#services">کارهای ما</a><a class="btn" href="#contact">شروع پروژه</a></div>
-    </nav>
-    <div class="hero">
-      <div class="stack">
-        <h1>طراحی سایت برای کسب‌وکارهای کوچک</h1>
-        <p class="lead">سایتی فارسی و سبک که مشتری راحت با آن کار کند.</p>
-        <div class="row"><a class="btn btn--main" href="#contact">شروع پروژه</a><a class="btn" href="#work">دیدن نمونه‌ها</a></div>
-      </div>
-      <div>
-        <div class="sheet"><div class="demo" data-demo="type" data-cafe></div></div>
-        <div class="pick" role="group" aria-label="طراحی صفحه">
-          <button type="button" data-design="type" aria-pressed="true">آرام</button>
-          <button type="button" data-design="color" aria-pressed="false">رنگی</button>
-          <button type="button" data-design="grid" aria-pressed="false">جدولی</button>
-        </div>
-      </div>
-    </div>
-  </div>
+<header class="container top">
+  <a class="name" href="/"><bdi>{{name}}</bdi></a>
+  <nav aria-label="ابزارها"><a href="#convert">تبدیل تاریخ</a><a href="#gap">فاصلهٔ دو تاریخ</a><a href="#words">عدد به حروف</a><a href="#text">متن فارسی</a></nav>
 </header>
 <main>
-  <section class="part part--tint" id="sizes">
-    <div class="container">
-      <div class="part-head"><h2>از گوشی تا مانیتور، یک صفحه</h2><p>دستگیره را بکشید تا ببینید همان منو در عرض‌های مختلف چطور می‌نشیند.</p></div>
-      <div class="width"><label for="w">عرض صفحه</label><input id="w" type="range" min="300" max="1100" step="10" value="380" dir="ltr"><output for="w"></output></div>
-      <div class="stage"><div class="demo" data-demo="type" data-cafe data-sized></div></div>
+  <section class="container today" aria-labelledby="t">
+    <div class="leaf">
+      <h1 id="t"><span data-today="weekday">تقویم امروز</span></h1>
+      <strong class="leaf-day" data-today="day"></strong>
+      <p class="leaf-month" data-today="month"></p>
+      <dl><div><dt>میلادی</dt><dd data-today="gregorian"></dd></div><div><dt>قمری، ام‌القری</dt><dd data-today="hijri"></dd></div></dl>
+    </div>
+    <div class="month">
+      <div class="month-head"><h2 data-month-name aria-live="polite">ماه</h2>
+        <div class="step"><button type="button" data-step="-1">ماه قبل</button><button type="button" data-step="0">امروز</button><button type="button" data-step="1">ماه بعد</button></div></div>
+      <table><thead><tr><th scope="col" abbr="شنبه">ش</th><th scope="col" abbr="یکشنبه">ی</th><th scope="col" abbr="دوشنبه">د</th><th scope="col" abbr="سه‌شنبه">س</th><th scope="col" abbr="چهارشنبه">چ</th><th scope="col" abbr="پنجشنبه">پ</th><th scope="col" abbr="جمعه">ج</th></tr></thead><tbody data-month></tbody></table>
+      <noscript><p>برای دیدن تقویم، جاوااسکریپت مرورگر را روشن کنید.</p></noscript>
     </div>
   </section>
-  <section class="part" id="work">
-    <div class="container">
-      <div class="part-head"><h2>نمونه‌ها را امتحان کنید</h2><p>این‌ها طرح‌های آزمایشی خود ما هستند، نه سفارش مشتری. هر کدام را باز کنید و با آن کار کنید.</p></div>
-      <div class="set">
-        <details open>
-          <summary><h3>نوبت مطب</h3><span>انتخاب ساعت با یک لمس</span></summary>
-          <div class="case"><p>بیمار فقط ساعت‌های خالی را می‌بیند و قبل از ثبت، نوبتش را یک بار کامل می‌خواند.</p>
-            <div class="try"><strong>شنبه، نوبت عصر</strong><div class="slots" data-slots></div><p role="status" data-slot-text>یک ساعت را انتخاب کنید</p></div></div>
-        </details>
-        <details>
-          <summary><h3>فروشگاه سفال</h3><span>دیدن رنگ لعاب روی محصول</span></summary>
-          <div class="case"><p>خریدار رنگ را روی خود کاسه می‌بیند، نه در یک مربع کوچک کنار قیمت.</p>
-            <div class="try"><div class="glaze"><svg viewBox="0 0 200 150" role="img" aria-label="کاسهٔ سفالی"><path d="M14 42h172c0 52-34 84-66 88H80C48 126 14 94 14 42z" fill="currentColor"/><ellipse cx="100" cy="42" rx="86" ry="18" fill="currentColor"/><ellipse cx="100" cy="43" rx="76" ry="13" fill="#000" opacity=".22"/><path d="M76 130h48l4 10H72z" fill="currentColor"/></svg>
-              <div class="stack"><strong data-glaze-text>لعاب سبز</strong><div class="slots" data-glazes></div></div></div></div></div>
-        </details>
-      </div>
-    </div>
-  </section>
-  <section class="part part--tint" id="services">
-    <div class="container">
-      <div class="part-head"><h2>کارهایی که انجام می‌دهیم</h2></div>
-      <dl class="does">
-        <div><dt>سایت معرفی</dt><dd>چند صفحهٔ کوتاه دربارهٔ کار، نشانی و راه تماس شما.</dd></div>
-        <div><dt>فروشگاه و منو</dt><dd>محصول‌ها با عکس و قیمت، و سبدی که روی گوشی راحت است.</dd></div>
-        <div><dt>نوبت و رزرو</dt><dd>تقویم شمسی و ساعت‌های خالی، بدون تماس تلفنی.</dd></div>
-        <div><dt>بازطراحی</dt><dd>همان محتوا و نشانی، با ظاهر تازه و سرعت بیشتر.</dd></div>
-      </dl>
-    </div>
-  </section>
-  <section class="part" id="contact">
-    <div class="container">
-      <div class="ask"><div class="stack"><h2>سایت شما قرار است چه کاری را راحت‌تر کند؟</h2><p>همین را در یک یا دو خط بنویسید تا گفتگو از آنجا شروع شود.</p></div>
-        <a class="btn btn--main" href="{{contactlink}}" {{nocontact}}><bdi dir="ltr">{{contact}}</bdi></a></div>
-      <footer class="foot"><bdi>{{name}}</bdi><a href="#work">نمونه‌ها</a><a href="#services">کارهای ما</a><bdi dir="ltr">{{domain}}</bdi></footer>
-    </div>
-  </section>
+
+  <section class="tool" id="convert"><div class="container tool-in">
+    <div class="tool-head"><h2>تبدیل تاریخ</h2><p>هر طرف را عوض کنید، طرف دیگر خودش حساب می‌شود.</p></div>
+    <div class="tool-do pair"><fieldset data-date="jalali" data-id="cj"><legend>شمسی</legend></fieldset><fieldset data-date="gregorian" data-id="cg"><legend>میلادی</legend></fieldset>
+      <p class="result" role="status" data-out="convert"></p></div>
+  </div></section>
+
+  <section class="tool" id="gap"><div class="container tool-in">
+    <div class="tool-head"><h2>فاصلهٔ دو تاریخ</h2><p>برای سن، سررسید چک یا روزهای مانده تا سفر.</p></div>
+    <div class="tool-do pair"><fieldset data-date="jalali" data-id="ga"><legend>از</legend></fieldset><fieldset data-date="jalali" data-id="gb"><legend>تا</legend></fieldset>
+      <p class="result" role="status" data-out="gap"></p></div>
+  </div></section>
+
+  <section class="tool" id="words"><div class="container tool-in">
+    <div class="tool-head"><h2>عدد به حروف</h2><p>مبلغ را به ریال بنویسید و متن روی چک را بردارید.</p></div>
+    <div class="tool-do"><label for="amount">مبلغ به ریال</label><input id="amount" inputmode="numeric" dir="ltr" autocomplete="off" maxlength="24" value="۱۲٬۵۰۰٬۰۰۰">
+      <p class="result" role="status" data-out="words"></p><p class="also" data-out="toman"></p>
+      <button class="btn" type="button" data-copy="words">کپی متن ریال</button></div>
+  </div></section>
+
+  <section class="tool" id="text"><div class="container tool-in">
+    <div class="tool-head"><h2>مرتب کردن متن فارسی</h2><p>«ي» و «ك» عربی، نیم‌فاصله، فاصلهٔ اضافه و رقم‌ها را درست می‌کند.</p></div>
+    <div class="tool-do"><label for="raw">متن شما</label><textarea id="raw" rows="4">اين كتاب ها را مي خوانم ،ولي هنوز 3 فصل مانده .</textarea>
+      <p class="result result--text" role="status" data-out="text"></p>
+      <button class="btn" type="button" data-copy="text">کپی متن مرتب</button></div>
+  </div></section>
 </main>
+<footer class="container foot"><bdi>{{name}}</bdi><span>همهٔ محاسبه‌ها روی دستگاه خودتان انجام می‌شود.</span><a href="{{contactlink}}" {{nocontact}}><bdi dir="ltr">{{contact}}</bdi></a></footer>
 <script src="site.js"></script>
 </body>
 </html>
