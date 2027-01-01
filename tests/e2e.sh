@@ -271,7 +271,7 @@ PAGE=$(api iran state | python3 -c "import json,sys; d=json.load(sys.stdin); pri
 check "family page opens and is escaped" bash -c "curl -kfsS '$PAGE' | grep -q 'مامان &lt;b&gt;'"
 check "family page in English" bash -c "curl -kfsS '$PAGE?lang=en' | grep -q 'Configs, one by one'"
 check "family page: every config can be copied and scanned" bash -c "curl -kfsS '$PAGE' >/tmp/page; for x in 'vless://' 'hysteria2://' 'ss://' '\[Interface\]'; do grep -q \"data-copy=\\\"\$x\" /tmp/page || exit 1; done; grep -q 'data-qr=\"[^\"]*/iran/hysteria.svg' /tmp/page"
-check "family page says vpn or not" bash -c "curl -kfsS '$PAGE/me' | grep -q vpn"
+check "family page says vpn or not" bash -c "curl -kfsS '$PAGE/me?lang=en' | grep -q '\"vpn\": .*\"left\": .*\"place\": '"
 check "QR code" bash -c "curl -kfsS '$PAGE/iran/wireguard.svg' | grep -q '<svg'"
 check "wireguard file" bash -c "curl -kfsS '$PAGE/main/alirewa.conf' | grep -q PrivateKey"
 check "subscription has every link" bash -c "curl -kfsS '$PAGE/sub' | base64 -d | grep -c : | grep -qE '^[5-9]$'"

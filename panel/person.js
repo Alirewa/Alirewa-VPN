@@ -44,6 +44,7 @@ document.addEventListener('click', e => {
   if (!b) return;
   const d = b.dataset;
   if (d.route) route(d.route);
+  if (d.mode) mode(d.mode);
   if ('close' in d) popup.close();
   if (d.copy) {
     (navigator.clipboard ? navigator.clipboard.writeText(d.copy) : Promise.reject())
@@ -62,9 +63,43 @@ document.addEventListener('click', e => {
 document.addEventListener('load', e => { if (e.target.matches('img.qr')) e.target.dataset.ready = ''; }, true);
 all('img.qr', x => { if (x.complete) x.dataset.ready = ''; });
 
-// Seen from the server: did this page load through the VPN?
-fetch(location.pathname.replace(/\/$/, '') + '/me').then(r => r.json()).then(r => {
-  const me = $('#me');
-  me.textContent = r.vpn ? words.yes : words.no;
-  me.classList.toggle('ok', r.vpn);
-}).catch(() => {}).finally(() => $('#me').classList.remove('sk'));
+// Seen from the server which devices of this account are connected. Asked again while the page is in front.
+const hero = $('#hero'), pings = [];
+async function look() {
+  const at = performance.now();
+  let r;
+  try {
+    const answer = await fetch(`${location.pathname.replace(/\/$/, '')}/me?lang=${document.documentElement.lang}`, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    if (!answer.ok) throw 0;
+    r = await answer.json();
+  } catch {
+    if (document.hidden) return;
+    hero.dataset.state = 'lost';
+    $('#me strong').textContent = words.lost; $('#me .small').textContent = ''; $('#ping').textContent = '--- ms';
+    return;
+  }
+  pings.push(performance.now() - at);
+  if (pings.length > 5) pings.shift();
+  $('#ping').textContent = Math.max(1, Math.round(Math.min(...pings))) + ' ms'; // the quickest of five: the rest is waiting, not distance
+  hero.dataset.state = r.active ? r.vpn ? 'on' : 'off' : 'over';
+  $('#me strong').textContent = !r.active ? words.ended : r.vpn ? words.yes : words.no;
+  $('#me .small').textContent = !r.active ? '' : r.devices || (r.vpn ? words.here : words.open);
+  for (const k of ['left', 'of', 'days', 'via', 'place']) $(`[data-live="${k}"]`).textContent = r[k];
+  const flag = $('.fact .flag'), ring = $('.ring');
+  if (flag && r.code && !flag.src.endsWith(`/${r.code}.svg`)) flag.src = `/assets/flags/${r.code}.svg`;
+  if (ring) { ring.lastElementChild.setAttribute('stroke-dasharray', `${r.part} 100`); ring.classList.toggle('low', r.part <= 10); }
+}
+function mode(name) {
+  all('[data-mode]', b => { const on = b.dataset.mode === name; b.setAttribute('aria-pressed', on); if (on) $('#mode').textContent = b.dataset.text; });
+}
+mode(device === 'android' || device === 'ios' ? 'tun' : 'system');
+$('#check').addEventListener('click', async e => {
+  const b = e.currentTarget;
+  if (b.classList.contains('busy')) return;
+  b.classList.add('busy'); pings.length = 0;
+  await Promise.all([look(), new Promise(r => setTimeout(r, 600))]);
+  b.classList.remove('busy');
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { pings.length = 0; look(); } });
+look().then(() => setTimeout(look, 600)); // the second one rides on an open connection and gives the true ping
+setInterval(() => { if (!document.hidden) look(); }, 5000);

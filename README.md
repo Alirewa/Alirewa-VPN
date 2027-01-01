@@ -39,7 +39,7 @@ phone  →  Iran server  →  tunnel with up to 8 paths  →  server abroad  →
 
 **For your users**
 
-- One link per user. It opens a simple page: data and days left, the subscription link, every config with its own copy button and QR code, and the apps for their device with an Import button.
+- One link per user. It opens a simple live page: online or offline, country, ping, data and days left, the subscription link, every config with its own copy button and QR code, and the apps for their device with an Import button.
 - **[An app of its own](https://github.com/Alirewa/Alirewa-VPN-Client)** for Android and Windows. One tap on the user page adds every server to it.
 - The remaining data and days right inside the VPN app, always on the first line: `🌐 account Traffic: 26.1G | 30 days`.
 - A spare subscription link on the domain of the foreign server, for when the first one does not open.

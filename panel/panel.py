@@ -2461,10 +2461,13 @@ WORDS = {
            "apps": "برنامه‌ها", "appsnote": "یکی از برنامه‌ها را نصب کنید و «افزودن» را بزنید. اگر این دکمه وجود نداشت، لینک اشتراک را کپی و در برنامه وارد کنید.",
            "appscopy": "یکی از برنامه‌ها را نصب کنید، «کپی همه» را بزنید و در برنامه از کلیپ‌بورد وارد کنید.",
            "sub": "لینک اشتراک", "app": "افزودن با یک لمس", "appnote": "برنامهٔ اختصاصی ما. ابتدا آن را نصب کنید، سپس «افزودن با یک لمس» را بزنید تا همهٔ سرورها خودکار به برنامه اضافه شوند.", "getfor": "دانلود برای {}", "missing": "{} هنوز روی این دستگاه نصب نیست.", "code": "کپی شناسهٔ اشتراک", "spare": "لینک جایگزین، اگر لینک بالا باز نشد:", "subnote": "همهٔ سرورها را یکجا به برنامه اضافه می‌کند و خودکار به‌روز می‌ماند.", "scan": "با برنامهٔ روی گوشی این کد را اسکن کنید.", "close": "بستن",
-           "install": "دانلود", "version": "نسخهٔ {}", "places": "هم‌زمان روی {} دستگاه کار می‌کند.", "import": "افزودن", "copyall": "کپی همه", "ways": "کانفیگ‌ها به‌صورت جداگانه", "waysnote": "اگر یکی وصل نشد، مورد دیگری را امتحان کنید.", "way": "مسیر",
+           "install": "دانلود", "version": "نسخهٔ {}", "import": "افزودن", "copyall": "کپی همه", "ways": "کانفیگ‌ها به‌صورت جداگانه", "waysnote": "اگر یکی وصل نشد، مورد دیگری را امتحان کنید.", "way": "مسیر",
            "iran": "از طریق ایران", "direct": "مستقیم به {}",
            "file": "دانلود فایل", "copy": "کپی", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن را کپی کنید",
-           "yes": "اکنون به وی‌پی‌ان متصل هستید", "no": "اکنون به وی‌پی‌ان متصل نیستید"},
+           "yes": "آنلاین", "no": "آفلاین", "ended": "اشتراک پایان یافته است", "lost": "سرور پاسخ نمی‌دهد", "here": "این دستگاه به وی‌پی‌ان متصل است.", "open": "برای اتصال، برنامهٔ وی‌پی‌ان را باز کنید.",
+           "ondevices": "{} دستگاه متصل است.", "onof": "{} از {} دستگاه متصل است.", "recheck": "بررسی دوبارهٔ اتصال", "upto": "تا {} دستگاه", "ping": "پینگ", "pingnote": "زمان پاسخ سرور از همین دستگاه",
+           "modes": "حالت‌های اتصال در برنامه", "proxy": "پراکسی", "system": "پراکسی سیستم", "proxynote": "حالت پراکسی: فقط برنامه‌هایی که آدرس پراکسی را در آن‌ها وارد می‌کنید از وی‌پی‌ان عبور می‌کنند.",
+           "systemnote": "حالت پراکسی سیستم: مرورگر و بیشتر برنامه‌های کامپیوتر از وی‌پی‌ان عبور می‌کنند.", "tunnote": "حالت TUN: همهٔ برنامه‌ها از وی‌پی‌ان عبور می‌کنند. روی گوشی همیشه همین حالت فعال است.", "straight": "اتصال مستقیم"},
     "en": {"dir": "ltr", "title": "Connect", "lead": "This link is personal. Please do not share it with others.",
            "other": "فارسی", "otherlang": "fa", "device": "Device", "android": "Android", "ios": "iPhone",
            "windows": "Windows", "mac": "Mac", "volume": "Data left", "time": "Time left", "of": "of {}", "used": "Used: {}",
@@ -2472,27 +2475,61 @@ WORDS = {
            "apps": "Apps", "appsnote": "Install one and press Import. If it has no such button, copy the subscription link and add it in the app.",
            "appscopy": "Install one, press Copy all, then import from the clipboard in the app.",
            "sub": "Subscription link", "app": "Add with one tap", "appnote": "Our own app. Install it, then press Add with one tap and every server comes in by itself.", "getfor": "Download for {}", "missing": "{} is not installed on this device yet.", "code": "Copy the subscription ID", "spare": "Spare, if the link above does not open:", "subnote": "Adds every server to the app at once and keeps them up to date.", "scan": "Scan this code with the app on your phone.", "close": "Close",
-           "install": "Download", "version": "Version {}", "places": "Works on {} devices at the same time.", "import": "Import", "copyall": "Copy all", "ways": "Configs, one by one", "waysnote": "If one does not connect, try another.", "way": "Route",
+           "install": "Download", "version": "Version {}", "import": "Import", "copyall": "Copy all", "ways": "Configs, one by one", "waysnote": "If one does not connect, try another.", "way": "Route",
            "iran": "Through Iran", "direct": "Direct to {}",
            "file": "Get file", "copy": "Copy", "qr": "QR code", "copied": "Copied", "copythis": "Copy this text",
-           "yes": "This device is going through the VPN", "no": "This device is not connected to the VPN"},
+           "yes": "Online", "no": "Offline", "ended": "Your plan has ended", "lost": "The server does not answer", "here": "This device is connected to the VPN.", "open": "Open your VPN app to connect.",
+           "ondevices": "Connected devices: {}", "onof": "Connected devices: {} of {}", "recheck": "Check the connection again", "upto": "up to {} devices", "ping": "Ping", "pingnote": "How fast the server answers this device",
+           "modes": "Connection modes of the app", "proxy": "Proxy", "system": "System proxy", "proxynote": "Proxy: only the programs you give the proxy address to use the VPN.",
+           "systemnote": "System proxy: the browser and most programs of the computer use the VPN.", "tunnote": "TUN: every program uses the VPN. A phone always works this way.", "straight": "Direct connection"},
 }
 
 
 ICONS = {a["icon"] + ".png" for apps in APPS.values() for a in apps}
 
 
-def person_page(p, lang):
-    w, sub = WORDS[lang], sub_url(p)
-    fa = str.maketrans("0123456789.", "۰۱۲۳۴۵۶۷۸۹٫") if lang == "fa" else {}
+def status(p, lang, client=""):
+    """The moving part of the user page. Sites of Iran bypass the VPN in most apps, so the address of the visitor
+    alone says little: an account is online while any of its devices has an open connection."""
+    w, fa, servers = WORDS[lang], str.maketrans("0123456789.", "۰۱۲۳۴۵۶۷۸۹٫") if lang == "fa" else {}, entries()
+    say = lambda x: str(x).translate(fa)
 
     def size(b):
-        text = amount(b).translate(fa)
+        text = say(amount(b))
         return text.replace("GB", "گیگابایت").replace("MB", "مگابایت") if lang == "fa" else text
+    try:
+        here = network(client)
+    except ValueError:
+        here = ""
+    own = {state["host"], live["exit_ip"], "127.0.0.1"} | {s["ip"] for s in tunnel_servers()}
+    own |= {e.get(k) for _, e in servers for k in ("host", "ip6")} | {s.get("ip6") for s in tunnel_servers()}
+    nets = {net: d for net, d, ok in device_list(p, all_devices()) if ok}
+    way = (nets.get(here) or max(nets.values(), key=lambda d: d[1], default=[0, 0, "", offered(servers)[0][0]]))[3]
+    abroad = [k for k, _ in servers if k != "iran"]
+    if way == "iran":  # the country that sites see is the one behind the tunnel
+        ways = [x for x in live["paths"] if x["ms"] is not None and x["server"] in abroad]
+        end = min(ways, key=lambda x: x["ms"])["server"] if ways else (abroad or ["iran"])[0]
+    else:
+        end = way
+    code = dict(servers).get(end, {}).get("country", "")
+    left, days = max(0, p["quota"] - used(p)), p["wait"] or days_left(p)
+    return {"active": allowed(p), "vpn": bool(nets) or client in own - {"", None},
+            "devices": "" if not nets else w["onof"].format(say(len(nets)), say(p["devices"])) if p["devices"] else w["ondevices"].format(say(len(nets))),
+            "left": size(left) if p["quota"] else w["nolimit"], "part": round(100 * left / p["quota"]) if p["quota"] else 100,
+            "of": w["of"].format(size(p["quota"])) if p["quota"] else w["used"].format(size(used(p))),
+            "days": w["nolimit"] if days is None else w["days"].format(say(days)),
+            "code": code.lower() if code in COUNTRIES else "", "via": w["iran"] if way == "iran" and end != "iran" else w["straight"],
+            "place": place(end, servers, lang == "en") if code in COUNTRIES else {"fa": "سرور خارج", "en": "Foreign server"}[lang]}
 
-    def fact(icon, label, text, more=""):
-        return (f'<div class="usage"><span class="small" data-icon="{icon}">{label}</span><strong class="big">{text}</strong>'
-                f'<span class="small">{more}</span></div>')
+
+def person_page(p, lang):
+    w, sub, now = WORDS[lang], sub_url(p), status(p, lang)
+
+    say = lambda x: str(x).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")) if lang == "fa" else str(x)
+
+    def fact(pic, label, text, more="", key="", under=""):
+        return (f'<div class="fact">{pic}<div class="stack"><span class="small"{f' data-live="{under}"' if under == "via" else ""}>{label}</span>'
+                f'<strong data-live="{key}">{text}</strong>{f'<span class="small" data-live="{under}">{more}</span>' if more else ""}</div></div>')
 
     def copy(text, label, style=""):
         return f'<button class="btn{style}" type="button" data-icon="copy" data-copy="{html.escape(text)}">{label}</button>'
@@ -2502,14 +2539,11 @@ def person_page(p, lang):
                 f'data-text="{html.escape(text)}" aria-haspopup="dialog"><span>{w["qr"]}</span></button>')
     with open(WEB + "/person.html", encoding="utf-8") as f:
         page = f.read()
-    left, days = max(0, p["quota"] - used(p)), p["wait"] or days_left(p)
-    usage = fact("data", w["volume"], size(left), w["of"].format(size(p["quota"]))) if p["quota"] else \
-        fact("data", w["volume"], w["nolimit"], w["used"].format(size(used(p))))
-    usage += fact("clock", w["time"], w["nolimit"] if days is None else w["days"].format(str(days).translate(fa)))
-    if p["quota"]:
-        usage += f'<progress class="{"low" if left <= p["quota"] / 10 else ""}" value="{left}" max="{p["quota"]}" aria-label="{w["volume"]}"></progress>'
-    if p["devices"]:
-        usage += f'<p class="small">{w["places"].format(str(p["devices"]).translate(fa))}</p>'
+    flag = f'<img class="flag" src="/assets/flags/{now["code"]}.svg" width="40" height="40" alt="">' if now["code"] else '<span class="chip" data-icon="globe"></span>'
+    ring = (f'<svg class="ring{" low" if now["part"] <= 10 else ""}" viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">'
+            f'<circle cx="20" cy="20" r="17" pathLength="100"/><circle cx="20" cy="20" r="17" pathLength="100" stroke-dasharray="{now["part"]} 100"/></svg>')
+    facts = (fact(flag, now["via"], now["place"], key="place", under="via") + fact(ring, w["volume"], now["left"], now["of"], "left", "of")
+             + fact('<span class="chip" data-icon="clock"></span>', w["time"], now["days"], w["upto"].format(say(p["devices"])) if p["devices"] else "", key="days"))
     over = "" if allowed(p) else f'<p class="callout callout--warn">{w["over"]}</p>'
     found, ends = all_links(p, True), dict(entries())
     everything = "\n".join(t for _, items in found for k, t in items if k != "wireguard")
@@ -2552,7 +2586,7 @@ def person_page(p, lang):
         groups += f'<ul class="lines"{f" data-from={chr(34)}{where}{chr(34)}" if len(found) > 1 else ""}>{"".join(rows)}</ul>'
     if len(found) > 1:
         groups = f'<div class="tabs" role="group" aria-label="{w["way"]}">{tabs}</div>{groups}'
-    values = {**w, "lang": lang, "guides": guides, "configs": groups, "subscribe": ours + subscribe, "usage": usage, "over": over,
+    values = {**w, "lang": lang, "guides": guides, "configs": groups, "subscribe": ours + subscribe, "facts": facts, "over": over,
               "all": copy(everything, w["copyall"], "" if sub else " btn--primary") if everything else "",
               "how": w["appsnote"] if sub else w["appscopy"], "name": html.escape(p["name"])}
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], page)
@@ -2671,10 +2705,8 @@ class Handler(BaseHTTPRequestHandler):
         if rest == "":
             lang = "en" if urlsplit(self.path).query == "lang=en" else "fa"  # the people are mostly in Iran
             return self.reply(200, person_page(p, lang), "text/html")
-        if rest == "/me":  # the page asks: does this device reach us through the VPN?
-            own = {state["host"], live["exit_ip"], "127.0.0.1"} - {""}
-            own |= {s["ip"] for s in tunnel_servers()} | {e["host"] for e in state["remotes"].values()}
-            return self.json(200, {"vpn": self.client() in own})
+        if rest == "/me":  # the page asks every few seconds: is this account online, and what is left?
+            return self.json(200, status(p, "en" if "lang=en" in urlsplit(self.path).query else "fa", self.client()))
         if rest == "/app":
             with lock:
                 data = app_data(p)
