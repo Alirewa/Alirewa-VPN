@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../examples"
 trap 'docker compose down -v >/dev/null 2>&1' EXIT
 docker compose up -d --quiet-pull
-for _ in $(seq 20); do curl -fsS http://127.0.0.1:3002/ &>/dev/null && break; sleep 1; done
+for p in 3001 3002; do for _ in $(seq 20); do curl -fsS http://127.0.0.1:$p/ &>/dev/null && break; sleep 1; done; done
 curl -fsS http://127.0.0.1:3001/ | grep -q company-site
 curl -fsS http://127.0.0.1:3002/ | grep -q blog
 ! docker compose exec -T company-site wget -q -T 3 -O- http://blog/ 2>/dev/null
