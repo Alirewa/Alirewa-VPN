@@ -7,6 +7,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 F=10.9.1.2
 I=10.9.2.2
 fails=0
+PART=${1:-all} # failover | ops | all
 
 in_m() { # machine cmd...
   local p; p=$(machinectl show "$1" -p Leader --value); shift
@@ -14,7 +15,7 @@ in_m() { # machine cmd...
 }
 check() { # description cmd...
   local d=$1; shift
-  if "$@" >/tmp/out 2>&1; then echo "PASS  $d"; else echo "FAIL  $d"; sed 's/^/      /' /tmp/out | tail -20; fails=$((fails + 1)); fi
+  if "$@" >/tmp/out 2>&1; then echo "PASS  $d"; grep "back after" /tmp/out || true; else echo "FAIL  $d"; sed 's/^/      /' /tmp/out | tail -20; fails=$((fails + 1)); fi
 }
 not() { ! "$@"; }
 AT=alirewa-tunnel
@@ -75,6 +76,7 @@ check "status reports an exit IP" in_m iran $AT status
 check "proxy is not exposed" not curl -s -m 3 -x socks5h://$I:2080 https://www.gstatic.com/generate_204
 check "private addresses are blocked" not in_m iran curl -fsS -m 5 -x socks5h://127.0.0.1:2080 http://10.9.1.1
 
+if [[ $PART != ops ]]; then
 echo "--- failover"
 cut -d $F -p tcp --dport 443
 check "reality cut: path is DOWN" path_state reality DOWN
@@ -89,7 +91,9 @@ sleep 20
 check "all cut: no traffic (no leak)" not net
 heal
 check "healed: auto recovers" recovers
+fi
 
+if [[ $PART != failover ]]; then
 echo "--- operations"
 check "pin xhttp" in_m iran $AT use t-main-xhttp
 check "pinned path works" recovers
@@ -98,7 +102,21 @@ check "still works after refused change" recovers
 check "back to auto" in_m iran $AT use auto
 in_m foreign systemctl kill -s KILL alirewa-tunnel
 check "foreign process crash: recovers" recovers
-check "100 MB download" in_m iran curl -fsS -m 60 -x socks5h://127.0.0.1:2080 -o /dev/null "https://speed.cloudflare.com/__down?bytes=100000000"
+# Same foreign machine under a second name: checks add/remove with two servers.
+T2=$(python3 - "$TOKEN" <<'PY'
+import base64, json, sys
+b = sys.argv[1][4:]
+d = json.loads(base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)))
+d["name"], d["p_reverse"] = "backup", 2088
+print("AT1." + base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("="))
+PY
+)
+check "add a second server" in_m iran $AT add "$T2"
+sleep 3
+check "second server path works" bash -c "$(declare -f in_m); in_m iran $AT test | grep 't-backup-reality ' | grep -q OK"
+check "remove the second server" in_m iran $AT remove backup
+check "first server still works" recovers
+check "100 MB download" in_m iran curl -fsS -m 60 -x socks5h://127.0.0.1:2080 -o /dev/null "http://cachefly.cachefly.net/100mb.test"
 check "service memory under 300 MB" bash -c "
   p=\$(nsenter -t \$(machinectl show iran -p Leader --value) -a systemctl show -p MemoryCurrent --value alirewa-tunnel); echo \$p; test \$p -lt 300000000"
 in_m iran systemctl show -p MemoryCurrent alirewa-tunnel
@@ -110,6 +128,7 @@ check "tunnel survives the panel" recovers
 
 check "uninstall iran" in_m iran $AT uninstall --yes
 check "nothing left behind" in_m iran sh -c '! ls -d /opt/alirewa-tunnel /etc/alirewa-tunnel 2>/dev/null | grep .'
+fi
 
 if ((fails)); then
   echo "--- logs"; for m in foreign iran; do in_m $m journalctl -u alirewa-tunnel -n 25 --no-pager || true; done

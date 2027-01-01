@@ -208,8 +208,20 @@ def reality_client(t, network="raw"):
         s["xhttpSettings"] = {"path": t["path"], "mode": "auto"}
     return s
 
+# The reverse listener runs on the Iran side. REALITY would have to dial its target
+# site from there, which fails exactly when outbound is blocked, so this path uses
+# TLS with a pinned self-signed certificate instead.
+def reverse_server(s):
+    return {"network": "raw", "security": "tls", "sockopt": SOCKOPT,
+            "tlsSettings": {"minVersion": "1.3", "certificates": [
+                {"certificate": s["rcert"].splitlines(), "key": s["rkey"].splitlines()}]}}
+
+def reverse_client(s):
+    return {"network": "raw", "security": "tls", "sockopt": SOCKOPT,
+            "tlsSettings": {"serverName": s["sni"], "fingerprint": "chrome",
+                            "pinnedPeerCertSha256": s["rcertsha"]}}
+
 def foreign(s):
-    rev = {"sni": s["sni"], "pub": s["rpub"], "sid": s["sid"]}
     cfg = {
         "log": LOG, "policy": POLICY,
         "inbounds": [
@@ -235,7 +247,7 @@ def foreign(s):
              "settings": {"address": s["iran_ip"], "port": s["p_reverse"], "id": s["ruuid"],
                           "encryption": "none", "flow": "xtls-rprx-vision",
                           "reverse": {"tag": "reverse"}},
-             "streamSettings": reality_client(rev)},
+             "streamSettings": reverse_client(s)},
         ],
         "routing": {"domainStrategy": "IPIfNonMatch", "rules": [
             {"ip": ["geoip:private"], "outboundTag": "block"},
@@ -284,8 +296,7 @@ def iran():
                     "settings": {"decryption": "none", "users": [
                         {"id": s["ruuid"], "flow": "xtls-rprx-vision",
                          "reverse": {"tag": f"t-{s['name']}-reverse"}}]},
-                    "streamSettings": reality_server(
-                        {"sni": s["sni"], "priv": s["rpriv"], "sid": s["sid"]})})
+                    "streamSettings": reverse_server(s)})
         tags += [f"t-{s['name']}-{m}" for m in METHODS]
     # One loopback port per path, used only by "alirewa-tunnel test".
     for i, t in enumerate(tags):
@@ -320,7 +331,7 @@ def build(path):
     save(path, foreign(load(ETC + "/server.json")) if os.path.exists(ETC + "/server.json") else iran())
 
 TOKEN_KEYS = ["name", "ip", "sni", "uuid", "pub", "sid", "path", "hyauth", "certsha", "ruuid",
-              "rpriv", "p_reality", "p_xhttp", "p_hysteria", "p_reverse"]
+              "rcert", "rkey", "p_reality", "p_xhttp", "p_hysteria", "p_reverse"]
 
 def token():
     s = load(ETC + "/server.json")
@@ -368,7 +379,11 @@ elif cmd == "add":
 elif cmd == "paths":
     paths()
 elif cmd == "new-server":
-    save(ETC + "/server.json", load(sys.argv[2]))
+    d = load(sys.argv[2])
+    for k in ("rcert", "rkey"):  # paths in, PEM text out
+        with open(d[k]) as f:
+            d[k] = f.read()
+    save(ETC + "/server.json", d)
 PY
 }
 
@@ -390,6 +405,12 @@ apply_config() { # build, validate, then swap; a bad config never replaces a goo
 }
 
 # ------------------------------------------------------------------ foreign
+
+self_signed() { # domain key cert ; prints the SHA-256 fingerprint
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
+    -keyout "$2" -out "$3" -subj "/CN=$1" -addext "subjectAltName=DNS:$1" 2>/dev/null
+  openssl x509 -noout -fingerprint -sha256 -in "$3" | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f'
+}
 
 valid_ip() { python3 -I -c 'import ipaddress,sys; ipaddress.ip_address(sys.argv[1])' "$1" 2>/dev/null; }
 
@@ -458,25 +479,24 @@ cmd_foreign() {
   mkdir -p "$ETC"
   chmod 750 "$ETC"
   install_unit
-  local k1 k2 sha tmp
-  k1=$(keypair); k2=$(keypair)
-  [[ $k1 == *" "?* && $k2 == *" "?* ]] || die "Key generation failed"
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
-    -keyout "$ETC/key.pem" -out "$ETC/cert.pem" -subj "/CN=$sni" -addext "subjectAltName=DNS:$sni" 2>/dev/null
+  local k1 sha rsha tmp
+  k1=$(keypair)
+  [[ $k1 == *" "?* ]] || die "Key generation failed"
+  tmp=$(mktemp -d)
+  sha=$(self_signed "$sni" "$ETC/key.pem" "$ETC/cert.pem")
+  rsha=$(self_signed "$sni" "$tmp/rkey" "$tmp/rcert")
   chown root:alirewa-tunnel "$ETC/key.pem" "$ETC/cert.pem"
   chmod 640 "$ETC/key.pem" "$ETC/cert.pem"
-  sha=$(openssl x509 -noout -fingerprint -sha256 -in "$ETC/cert.pem" | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')
-  tmp=$(mktemp)
-  cat >"$tmp" <<EOF
+  cat >"$tmp/s.json" <<EOF
 {"name":"$name","ip":"$ip","iran_ip":"$iran_ip","sni":"$sni",
  "uuid":"$("$APP/xray" uuid)","ruuid":"$("$APP/xray" uuid)",
- "priv":"${k1% *}","pub":"${k1#* }","rpriv":"${k2% *}","rpub":"${k2#* }",
+ "priv":"${k1% *}","pub":"${k1#* }","rcert":"$tmp/rcert","rkey":"$tmp/rkey","rcertsha":"$rsha",
  "sid":"$(openssl rand -hex 8)","path":"/$(openssl rand -hex 6)",
  "hyauth":"$(openssl rand -hex 20)","certsha":"$sha",
  "p_reality":$pr,"p_xhttp":$px,"p_hysteria":$ph,"p_reverse":$pv}
 EOF
-  py new-server "$tmp"
-  rm -f "$tmp"
+  py new-server "$tmp/s.json"
+  rm -rf "$tmp"
   tune_kernel
   apply_config
   open_port "$pr/tcp"; open_port "$px/tcp"; open_port "$ph/udp"
