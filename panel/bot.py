@@ -83,15 +83,15 @@ def setup(token, admins):
     """An empty token keeps the one that is set."""
     token = token.strip() or conf["token"]
     if not TOKEN_RE.fullmatch(token):
-        raise P.Fail("توکن درست نیست.", "This is not a bot token. Get one from @BotFather.")
+        raise P.Fail("توکن معتبر نیست.", "This is not a bot token. Get one from @BotFather.")
     ids = [int(x) for x in re.split(r"[\s,]+", admins.strip()) if re.fullmatch(r"\d{3,15}", x)] or conf["admins"]
     if not ids:
-        raise P.Fail("آیدی عددی مدیر لازمه.", "The numeric Telegram ID of the admin is needed. @userinfobot shows it.")
+        raise P.Fail("آیدی عددی مدیر لازم است.", "The numeric Telegram ID of the admin is needed. @userinfobot shows it.")
     try:
         me = call("getMe", token=token)
         call("deleteWebhook", token=token)
     except Refused as e:
-        raise P.Fail("تلگرام قبول نکرد.", "Telegram refused this token." if e.code in (401, 404) else "Telegram did not answer. Try again.")
+        raise P.Fail("تلگرام درخواست را نپذیرفت.", "Telegram refused this token." if e.code in (401, 404) else "Telegram did not answer. Try again.")
     with guard:
         if token != conf["token"]:
             conf["chats"] = {}  # people of another bot cannot be written to
@@ -239,13 +239,13 @@ def warn():
                     continue
                 now, lang, lines = levels(p), c["lang"], []
                 if now[0] > was["data"]:
-                    lines.append(L(lang, "⛔ حجمت تموم شد.", "⛔ Your data is used up.") if now[0] == 3 else
-                                 L(lang, "⚠️ فقط {} از حجمت مونده.", "⚠️ Only {} of your data is left.").format(size(lang, p["quota"] - P.used(p))))
+                    lines.append(L(lang, "⛔ حجم اشتراک شما تمام شد.", "⛔ Your data is used up.") if now[0] == 3 else
+                                 L(lang, "⚠️ فقط {} از حجم شما باقی مانده است.", "⚠️ Only {} of your data is left.").format(size(lang, p["quota"] - P.used(p))))
                 if now[1] > was["time"]:
-                    lines.append(L(lang, "⛔ زمان اشتراکت تموم شد.", "⛔ Your subscription has ended.") if now[1] == 3 else
-                                 L(lang, "⚠️ فقط {} روز از اشتراکت مونده.", "⚠️ Your subscription ends in {} days.").format(num(lang, P.days_left(p))))
+                    lines.append(L(lang, "⛔ زمان اشتراک شما تمام شد.", "⛔ Your subscription has ended.") if now[1] == 3 else
+                                 L(lang, "⚠️ فقط {} روز از اشتراک شما باقی مانده است.", "⚠️ Your subscription ends in {} days.").format(num(lang, P.days_left(p))))
                 if lines:
-                    outbox.put((chat, f"<b>{esc(p['name'])}</b>\n" + "\n".join(lines) + "\n" + L(lang, "برای تمدید به مدیر پیام بده.", "Ask the admin to renew it.")))
+                    outbox.put((chat, f"<b>{esc(p['name'])}</b>\n" + "\n".join(lines) + "\n" + L(lang, "برای تمدید به مدیر پیام دهید.", "Ask the admin to renew it.")))
                 if now != (was["data"], was["time"]):
                     was["data"], was["time"] = now
                     changed = True
@@ -262,27 +262,27 @@ def find(pid):
 def about(p, lang, admin=False):
     """What is left of one subscription."""
     devices = [d for _, d, ok in P.device_list(p, P.all_devices()) if ok]
-    state = L(lang, "⚪️ خاموش", "⚪️ Off") if not p["on"] else L(lang, "⛔ تموم شده", "⛔ Ended") if not P.allowed(p) else \
-        L(lang, "🟢 وصله", "🟢 Online") if devices else L(lang, "✅ فعال", "✅ Active")
+    state = L(lang, "⚪️ خاموش", "⚪️ Off") if not p["on"] else L(lang, "⛔ تمام شده", "⛔ Ended") if not P.allowed(p) else \
+        L(lang, "🟢 متصل", "🟢 Online") if devices else L(lang, "✅ فعال", "✅ Active")
     out = [f"👤 <b>{esc(p['name'])}</b>", state, ""]
     if p["quota"]:
         left = max(0, p["quota"] - P.used(p))
-        out += [L(lang, "📦 حجم: <b>{}</b> مونده از {}", "📦 Data: <b>{}</b> left of {}").format(size(lang, left), size(lang, p["quota"])), bar(left, p["quota"])]
+        out += [L(lang, "📦 حجم: <b>{}</b> مانده از {}", "📦 Data: <b>{}</b> left of {}").format(size(lang, left), size(lang, p["quota"])), bar(left, p["quota"])]
         if p["period"]:
-            out.append(L(lang, "🔁 هر ۳۰ روز از نو شروع می‌شه", "🔁 Starts again every 30 days"))
+            out.append(L(lang, "🔁 هر ۳۰ روز از نو شروع می‌شود", "🔁 Starts again every 30 days"))
     else:
         out.append(L(lang, "📦 حجم: <b>نامحدود</b>، مصرف {}", "📦 Data: <b>unlimited</b>, used {}").format(size(lang, P.used(p))))
     if p["wait"]:
         out.append(L(lang, "⏳ زمان: {} روز از اولین اتصال", "⏳ Time: {} days from the first connection").format(num(lang, p["wait"])))
     elif p["expires"]:
-        out.append(L(lang, "⏳ زمان: <b>{} روز</b> مونده", "⏳ Time: <b>{} days</b> left").format(num(lang, P.days_left(p))))
+        out.append(L(lang, "⏳ زمان: <b>{} روز</b> مانده", "⏳ Time: <b>{} days</b> left").format(num(lang, P.days_left(p))))
     else:
         out.append(L(lang, "⏳ زمان: <b>نامحدود</b>", "⏳ Time: <b>unlimited</b>"))
     out.append(L(lang, "📱 دستگاه: {}", "📱 Devices: {}").format(num(lang, len(devices)) + (L(lang, " از ", " of ") + num(lang, p["devices"]) if p["devices"] else "")))
     if admin:
         out += [f"     <code>{esc('WireGuard' if d[2].startswith(P.WG_NET) else d[2])}</code>" for d in devices]
     if p["log"]:
-        out.append(L(lang, "👁 ثبت فعالیت روشنه", "👁 Activity is recorded"))
+        out.append(L(lang, "👁 ثبت فعالیت روشن است", "👁 Activity is recorded"))
     return "\n".join(out)
 
 
@@ -291,7 +291,7 @@ def mine(chat, lang):
     with P.lock:
         people = [p for p in (find(x) for x in seat(chat)["links"]) if p]
         if not people:
-            return (L(lang, "سلام 👋\nلینک اشتراکت رو همین‌جا بفرست تا همیشه ببینی چقدر حجم و زمان مونده.\n\nلینک رو مدیر بهت داده و این شکلیه:\n<code>https://.../u/.../sub</code>",
+            return (L(lang, "سلام 👋\nلینک اشتراک خود را همین‌جا بفرستید تا همیشه حجم و زمان باقی‌مانده را ببینید.\n\nلینک را از مدیر دریافت کرده‌اید و به این شکل است:\n<code>https://.../u/.../sub</code>",
                       "Hello 👋\nSend your subscription link here, and you will always see how much data and time is left.\n\nThe admin gave you the link. It looks like this:\n<code>https://.../u/.../sub</code>"),
                     [[button(L(lang, "🌐 English", "🌐 فارسی"), "lang")]])
         text = "\n\n".join(about(p, lang) for p in people)
@@ -313,10 +313,10 @@ def connect(chat, token, lang):
     with P.lock, guard:
         p = next((p for p in P.state["people"] if hmac.compare_digest(p["token"], token)), None)
         if not p:
-            return L(lang, "این لینک پیدا نشد. لینک کامل رو از مدیر بگیر و دوباره بفرست.", "This link was not found. Get the whole link from the admin and send it again."), []
+            return L(lang, "این لینک پیدا نشد. لینک کامل را از مدیر بگیرید و دوباره بفرستید.", "This link was not found. Get the whole link from the admin and send it again."), []
         links = seat(chat)["links"]
         if p["id"] not in links and len(links) >= 10:
-            return L(lang, "حداکثر ۱۰ اشتراک رو می‌شه وصل کرد.", "At most 10 subscriptions can be connected."), []
+            return L(lang, "حداکثر ۱۰ اشتراک را می‌توان وصل کرد.", "At most 10 subscriptions can be connected."), []
         data, days = levels(p)
         links[p["id"]] = {"data": data, "time": days}
         save()
@@ -326,10 +326,10 @@ def connect(chat, token, lang):
 def sub_text(p, lang):
     found = P.subscriptions(p)
     if not found:
-        return L(lang, "این سرور هنوز دامنه نداره و لینک اشتراک نداره.", "No domain is connected, so there is no subscription link.")
-    out = [L(lang, "🔗 <b>لینک اشتراک</b>\nروش بزن تا کپی شه.", "🔗 <b>Subscription link</b>\nTap it to copy."), f"<code>{esc(found[0][1])}</code>"]
+        return L(lang, "این سرور هنوز دامنه ندارد و لینک اشتراک ندارد.", "No domain is connected, so there is no subscription link.")
+    out = [L(lang, "🔗 <b>لینک اشتراک</b>\nبرای کپی، روی آن بزنید.", "🔗 <b>Subscription link</b>\nTap it to copy."), f"<code>{esc(found[0][1])}</code>"]
     if found[1:]:
-        out += [L(lang, "زاپاس، اگه بالایی باز نشد:", "Spare, if the first does not open:")] + [f"<code>{esc(u)}</code>" for _, u in found[1:]]
+        out += [L(lang, "لینک جایگزین، اگر لینک بالا باز نشد:", "Spare, if the first does not open:")] + [f"<code>{esc(u)}</code>" for _, u in found[1:]]
     return "\n\n".join(out)
 
 
@@ -371,11 +371,11 @@ def home(lang):
         lines.append(f"{place(s, lang)}  " + ((f"CPU {num(lang, m['cpu'])}٪  RAM {num(lang, m['ram'])}٪" if lang == "fa" else f"CPU {m['cpu']}%  RAM {m['ram']}%")
                      if s["online"] and m else L(lang, "در دسترس نیست", "not reachable")))
     if len(found) > 1:
-        lines.append(L(lang, "🛣 مسیر کاربرها: ", "🛣 Route: ") + ROUTE[route][lang != "fa"])
+        lines.append(L(lang, "🛣 مسیر کاربران: ", "🛣 Route: ") + ROUTE[route][lang != "fa"])
     return "\n".join(lines), [
         [button(L(lang, "👥 کاربران", "👥 Users"), "list|0", "primary"), button(L(lang, "➕ کاربر جدید", "➕ New user"), "new", "success")],
         [button(L(lang, "🖥 سرورها", "🖥 Servers"), "servers"), button(L(lang, "🔌 پروتکل‌ها", "🔌 Protocols"), "protocols")],
-        [button(L(lang, "🛣 مسیر و تونل", "🛣 Route and tunnel"), "route"), button(L(lang, "🧪 تست", "🧪 Test"), "test")],
+        [button(L(lang, "🛣 مسیر و تانل", "🛣 Route and tunnel"), "route"), button(L(lang, "🧪 تست", "🧪 Test"), "test")],
         [button(L(lang, "📣 اطلاعیه", "📣 Announcement"), "say"), button(L(lang, "🔄 تازه‌سازی", "🔄 Refresh"), "home")],
         [button(L(lang, "🌍 باز کردن پنل ", "🌍 Panel ") + place(s, lang), s["panel"]) for s in found if s.get("trusted")],
         [button(L(lang, "🌐 English", "🌐 فارسی"), "lang")]]
@@ -395,7 +395,7 @@ def users(lang, page):
     if pages > 1:
         rows.append([button("◀️", f"list|{page - 1}"), button(f"{num(lang, page + 1)} / {num(lang, pages)}", f"list|{page}"), button("▶️", f"list|{page + 1}")])
     rows += [[button(L(lang, "➕ کاربر جدید", "➕ New user"), "new", "success")], back(lang)]
-    return L(lang, "👥 <b>کاربران</b>\n🟢 وصل  ✅ فعال  ⛔ خاموش یا تموم‌شده", "👥 <b>Users</b>\n🟢 online  ✅ active  ⛔ off or ended"), rows
+    return L(lang, "👥 <b>کاربران</b>\n🟢 وصل  ✅ فعال  ⛔ خاموش یا تمام‌شده", "👥 <b>Users</b>\n🟢 online  ✅ active  ⛔ off or ended"), rows
 
 
 def card(lang, pid):
@@ -415,11 +415,11 @@ def card(lang, pid):
             [button(L(lang, "🔄 تازه‌سازی", "🔄 Refresh"), f"user|{pid}"), *back(lang, "list|0")]]
 
 
-ASK = {"gb": ("حجم جدید به گیگابایت؟ یکی رو بزن یا عدد بفرست.", "New data in GB? Press one or send a number."),
-       "days": ("چند روز از الان؟ یکی رو بزن یا عدد بفرست.", "How many days from now? Press one or send a number."),
-       "devices": ("چند دستگاه همزمان؟ یکی رو بزن یا عدد بفرست.", "How many devices at once? Press one or send a number."),
-       "name": ("اسم جدید رو بفرست.", "Send the new name."), "new": ("اسم کاربر جدید رو بفرست.", "Send the name of the new user."),
-       "say": ("متن اطلاعیه رو بفرست. برای همهٔ کسایی می‌ره که اشتراکشون رو به ربات وصل کردن.", "Send the text. It goes to everyone who connected a subscription to the bot.")}
+ASK = {"gb": ("حجم جدید به گیگابایت؟ یکی را انتخاب کنید یا عدد بفرستید.", "New data in GB? Press one or send a number."),
+       "days": ("چند روز از امروز؟ یکی را انتخاب کنید یا عدد بفرستید.", "How many days from now? Press one or send a number."),
+       "devices": ("چند دستگاه هم‌زمان؟ یکی را انتخاب کنید یا عدد بفرستید.", "How many devices at once? Press one or send a number."),
+       "name": ("اسم جدید را بفرستید.", "Send the new name."), "new": ("اسم کاربر جدید را بفرستید.", "Send the name of the new user."),
+       "say": ("متن اطلاعیه را بفرستید. این متن برای همهٔ کسانی ارسال می‌شود که اشتراک خود را به ربات وصل کرده‌اند.", "Send the text. It goes to everyone who connected a subscription to the bot.")}
 
 
 def question(chat, lang, key, pid=""):
@@ -453,7 +453,7 @@ def server_page(lang):
         if month and month["free"]:
             out.append(L(lang, "دریافت این ماه: {} از {} رایگان", "Received this month: {} of {} free").format(size(lang, month["in"]), size(lang, month["free"] * P.GB)))
         out.append(L(lang, "نسخه ", "Version ") + esc(s["version"]))
-        rows.append([button(L(lang, "🔁 ری‌استارت ", "🔁 Restart ") + place(s, lang), f"sure|restart|{s['id']}"),
+        rows.append([button(L(lang, "🔁 راه‌اندازی مجدد ", "🔁 Restart ") + place(s, lang), f"sure|restart|{s['id']}"),
                      button(L(lang, "⬆️ به‌روزرسانی", "⬆️ Update"), f"sure|update|{s['id']}")])
     return "\n".join(out), [*rows, [button(L(lang, "🔄 تازه‌سازی", "🔄 Refresh"), "servers"), *back(lang)]]
 
@@ -464,7 +464,7 @@ def protocol_page(lang):
         if s["online"] and s.get("protocols"):
             cells = [button(f"{'✅' if v['on'] else '⚪️'} {P.NAMES[k]}", f"protocol|{k}|{s['id']}") for k, v in s["protocols"].items()]
             rows += [[button(place(s, lang), "protocols")], *(cells[i:i + 2] for i in range(0, len(cells), 2))]
-    return L(lang, "🔌 <b>پروتکل‌ها</b>\nبا زدن هر کدوم روشن یا خاموش می‌شه. کاربرهاش چند ثانیه قطع و وصل می‌شن.",
+    return L(lang, "🔌 <b>پروتکل‌ها</b>\nبا زدن هر کدام روشن یا خاموش می‌شود. کاربران آن چند ثانیه قطع و وصل می‌شوند.",
              "🔌 <b>Protocols</b>\nPress one to turn it on or off. Its users reconnect in a few seconds."), [*rows, back(lang)]
 
 
@@ -473,12 +473,12 @@ def route_page(lang):
     with P.lock:
         mode = P.state["route"]["mode"]
     rows = [[button(("✅ " if k == mode else "") + v[lang != "fa"], f"to|{k}") for k, v in ROUTE.items()]] if len(found) > 1 else []
-    out = [L(lang, "🛣 <b>کاربرها از کدوم راه وصل بشن؟</b>", "🛣 <b>How do users connect?</b>"),
-           L(lang, "«مستقیم» ترافیک سرور ایران رو مصرف نمی‌کنه.", "“direct” uses no traffic of the Iran server.")]
+    out = [L(lang, "🛣 <b>کاربران از کدام مسیر وصل شوند؟</b>", "🛣 <b>How do users connect?</b>"),
+           L(lang, "«مستقیم» ترافیک سرور ایران را مصرف نمی‌کند.", "“direct” uses no traffic of the Iran server.")]
     iran = next((s for s in found if s["id"] == "iran" and s["online"]), None)
     if iran:
         t = iran["tunnel"]
-        out += ["", L(lang, "🚇 <b>مسیرهای تونل</b>", "🚇 <b>Tunnel paths</b>")]
+        out += ["", L(lang, "🚇 <b>مسیرهای تانل</b>", "🚇 <b>Tunnel paths</b>")]
         out += [f"{'🟢' if x['ms'] else '🔴'} <code>{esc(x['tag'][2:])}</code>" + (f"  {num(lang, x['ms'])} ms" if x["ms"] else "") for x in t["paths"]]
         paths = [button(("📌 " if t["mode"] == x["tag"] else "") + x["tag"][2:], f"use|{x['tag']}") for x in t["paths"] if x["ms"]]
         rows += [[button(("✅ " if t["mode"] == "auto" else "") + L(lang, "انتخاب خودکار مسیر", "Automatic path"), "use|auto")], *(paths[i:i + 2] for i in range(0, len(paths), 2))]
@@ -494,7 +494,7 @@ def test_page(lang):
             out += ["", f"<b>{names[s['id']]}</b>"]
             out += [f"{'✅' if x['ms'] is not None else '❌'} {names.get(x['from'], x['from'])} {P.NAMES[x['key']]}" + (f"  {num(lang, x['ms'])} ms" if x["ms"] is not None else "") for x in t["protocols"]]
             out.append("  ".join(f"{'✅' if x['vpn'] else '❌'} {x['key']}" for x in t["sites"]))
-    return "\n".join(out), [[button(L(lang, "🧪 دوباره تست کن", "🧪 Test again"), "test"), *back(lang)]]
+    return "\n".join(out), [[button(L(lang, "🧪 تست دوباره", "🧪 Test again"), "test"), *back(lang)]]
 
 
 def activity_page(lang, pid):
@@ -518,8 +518,8 @@ def activity_page(lang, pid):
         out += ["", L(lang, "<b>پربازدیدترین‌ها</b>", "<b>Most opened</b>"), *(f"{num(lang, c)} × <code>{esc(k)}</code>" for k, c in sorted(sites.items(), key=lambda x: -x[1])[:20])]
         out += ["", L(lang, "<b>آخرین‌ها</b>", "<b>Latest</b>"), *(f"<code>{esc(x[1])}</code>" for x in sorted(last, reverse=True)[:10])]
     else:
-        out.append(L(lang, "هنوز چیزی ثبت نشده.", "Nothing is recorded yet.") if on else L(lang, "ثبت فعالیت خاموشه.", "Recording is off."))
-    out += ["", L(lang, "وقتی روشن باشه، توی صفحهٔ خود کاربر هم نوشته می‌شه.", "While it is on, the page of the user says so.")]
+        out.append(L(lang, "هنوز چیزی ثبت نشده است.", "Nothing is recorded yet.") if on else L(lang, "ثبت فعالیت خاموش است.", "Recording is off."))
+    out += ["", L(lang, "صفحهٔ کاربر این موضوع را نشان نمی‌دهد؛ بهتر است خودتان به کاربر اطلاع دهید.", "The page of the user does not mention it, so it is better to tell the user.")]
     return "\n".join(out), [[button(L(lang, "⏹ خاموش کردن ثبت", "⏹ Stop recording") if on else L(lang, "⏺ روشن کردن ثبت", "⏺ Start recording"), f"log|{pid}")],
                             [button(L(lang, "🔄 تازه‌سازی", "🔄 Refresh"), f"activity|{pid}"), *back(lang, f"user|{pid}")]]
 
@@ -536,10 +536,10 @@ def configs(chat, lang, pid):
                 show(chat, f"{head}  {P.NAMES[k]}\n<code>{esc(text)}</code>")
 
 
-SURE = {"delete": ("این کاربر حذف بشه؟ لینک‌هاش دیگه کار نمی‌کنن و برگشت نداره.", "Delete this user? The links stop working and this cannot be undone."),
-        "reset": ("مصرف این کاربر صفر بشه؟", "Set the usage of this user to zero?"),
-        "restart": ("این سرور ری‌استارت بشه؟ کاربرها چند ثانیه قطع می‌شن.", "Restart this server? Users are cut off for a few seconds."),
-        "update": ("این سرور به آخرین نسخه به‌روز بشه؟ یکی دو دقیقه طول می‌کشه.", "Update this server to the newest version? It takes a minute or two.")}
+SURE = {"delete": ("این کاربر حذف شود؟ لینک‌های آن دیگر کار نمی‌کنند و این کار قابل بازگشت نیست.", "Delete this user? The links stop working and this cannot be undone."),
+        "reset": ("مصرف این کاربر صفر شود؟", "Set the usage of this user to zero?"),
+        "restart": ("این سرور دوباره راه‌اندازی شود؟ کاربران چند ثانیه قطع می‌شوند.", "Restart this server? Users are cut off for a few seconds."),
+        "update": ("این سرور به آخرین نسخه به‌روز شود؟ یکی دو دقیقه طول می‌کشد.", "Update this server to the newest version? It takes a minute or two.")}
 
 
 def admin(chat, lang, what, a, edit):
@@ -564,7 +564,7 @@ def admin(chat, lang, what, a, edit):
         with P.lock:
             p = find(a[0])
             if not p or not p["quota"]:
-                raise P.Fail("اول برای این کاربر حجم بذار.", "Set a data limit first.")
+                raise P.Fail("ابتدا برای این کاربر حجم تعیین کنید.", "Set a data limit first.")
             gb, on = p["quota"] / P.GB, not p["period"]
         put("gb", gb, a[0], on)
         return card(lang, a[0])
@@ -580,7 +580,7 @@ def admin(chat, lang, what, a, edit):
         with P.lock:
             p = find(a[0])
             text = P.invite(p, lang) if p else ""
-        show(chat, esc(text) or sub_text(p, lang) if p else L(lang, "این کاربر دیگه نیست.", "This user is gone."))
+        show(chat, esc(text) or sub_text(p, lang) if p else L(lang, "این کاربر دیگر وجود ندارد.", "This user is gone."))
         return None
     if what == "configs":
         return configs(chat, lang, a[0])
@@ -594,7 +594,7 @@ def admin(chat, lang, what, a, edit):
             do("people/edit", id=a[1], reset=1)
             return card(lang, a[1])
         do("service", a[1], do=a[0])
-        return L(lang, "⏳ شروع شد. ربات ممکنه یکی دو دقیقه جواب نده.", "⏳ Started. The bot may be away for a minute or two."), [back(lang)]
+        return L(lang, "⏳ شروع شد. ربات ممکن است یکی دو دقیقه پاسخ ندهد.", "⏳ Started. The bot may be away for a minute or two."), [back(lang)]
     if what == "servers":
         return server_page(lang)
     if what == "protocols":
@@ -613,7 +613,7 @@ def admin(chat, lang, what, a, edit):
         time.sleep(3)
         return route_page(lang)
     if what == "test":
-        show(chat, L(lang, "🧪 در حال تست. حدود نیم دقیقه طول می‌کشه.", "🧪 Testing. This takes about half a minute."), edit=edit)
+        show(chat, L(lang, "🧪 در حال تست. حدود نیم دقیقه طول می‌کشد.", "🧪 Testing. This takes about half a minute."), edit=edit)
         with ThreadPoolExecutor(4) as x:
             for job in [x.submit(do, "test", s["id"]) for s in servers() if s["online"]]:
                 try:
@@ -638,7 +638,7 @@ def answer(chat, lang, text):
         return card(lang, pid)
     if key == "say":
         do("bot/say", text=text)
-        return L(lang, "✅ برای {} نفر فرستاده می‌شه.", "✅ On its way to {} people.").format(num(lang, view()["users"])), [back(lang)]
+        return L(lang, "✅ برای {} نفر ارسال می‌شود.", "✅ On its way to {} people.").format(num(lang, view()["users"])), [back(lang)]
     put(key, "".join(str(int(c)) if c.isdecimal() else c for c in text.strip()).replace("٫", "."), pid)
     return card(lang, pid)
 
@@ -689,7 +689,7 @@ def act(chat, text, press, boss, lang, edit):
             if what == "sub" or not found:
                 show(chat, sub_text(p, lang))
             else:
-                qr(chat, found[0][1], L(lang, "با برنامهٔ روی گوشی اسکنش کن.", "Scan it with the app on your phone."))
+                qr(chat, found[0][1], L(lang, "با برنامهٔ روی گوشی آن را اسکن کنید.", "Scan it with the app on your phone."))
             return None
         if what == "me" or not boss:
             return mine(chat, lang)

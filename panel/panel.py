@@ -139,7 +139,7 @@ def xray_keys(kind):  # kind: x25519 | wg ; returns private, public
     code, out, err = run([APP + "/xray", kind])
     vals = [line.split(":", 1)[1].strip() for line in out.splitlines() if ":" in line]
     if code or len(vals) < 2:
-        raise Fail("کلیدها ساخته نشدن.", "Could not create keys.")
+        raise Fail("ساخت کلیدها انجام نشد.", "Could not create keys.")
     return vals[0], vals[1]
 
 
@@ -197,7 +197,7 @@ def free_wg():
     used = {p["wg_n"] for p in state["people"] + state["testers"]}
     free = next((n for n in range(2, 250) if n not in used), None)
     if free is None:
-        raise Fail("جا برای کاربر جدید نیست.", "No free places left.")
+        raise Fail("ظرفیت کاربر جدید تکمیل است.", "No free places left.")
     return free
 
 
@@ -208,7 +208,7 @@ def limits(b):
     except (TypeError, ValueError):
         gb = days = devices = -1
     if not (0 <= gb <= 100000 and 0 <= days <= 3650 and 0 <= devices <= 100):
-        raise Fail("حجم، روز و تعداد دستگاه رو با عدد بنویس. اگه خالی بذاری نامحدود می‌شه.",
+        raise Fail("حجم، روز و تعداد دستگاه را با عدد بنویسید. اگر خالی بگذارید، نامحدود می‌شود.",
                    "Data, days and devices must be numbers. Empty means unlimited.")
     later, monthly = bool(days and b.get("wait")), bool(gb and b.get("monthly"))
     return {"quota": round(gb * GB), "expires": int(time.time()) + days * 86400 if days and not later else 0,
@@ -225,9 +225,9 @@ def free_name(name, pid=""):
     """A clean name that nobody else has."""
     name = " ".join("".join(c for c in str(name) if c.isprintable() or c == "\u200c").split())[:40].strip()
     if not name:
-        raise Fail("یه اسم بنویس.", "Enter a name.")
+        raise Fail("یک اسم بنویسید.", "Enter a name.")
     if any(same_name(p["name"]) == same_name(name) for p in state["people"] if p["id"] != pid):
-        raise Fail("این اسم قبلاً ثبت شده. یه اسم دیگه بنویس.", "This name is taken. Choose another one.")
+        raise Fail("این اسم قبلاً ثبت شده است. نام دیگری بنویسید.", "This name is taken. Choose another one.")
     return name
 
 
@@ -586,13 +586,13 @@ def apply_users():
     if code:
         os.unlink(new)
         sys.stderr.write((out + err)[-1500:] + "\n")
-        raise Fail("این تغییر اعمال نشد و تنظیم قبلی سر جاشه.", "The change was refused. The previous settings stay active.")
+        raise Fail("این تغییر اعمال نشد و تنظیم قبلی حفظ شد.", "The change was refused. The previous settings stay active.")
     write_file(new, json.dumps(conf, indent=1), 0o640)
     shutil.chown(new, "root", "alirewa-tunnel")
     done = change_live(conf)
     os.replace(new, ETC + "/users.json")
     if not done and run(["systemctl", "restart", "alirewa-users"])[0]:
-        raise Fail("سرویس اتصال کاربرها روشن نشد.", "The connection service did not start.")
+        raise Fail("سرویس اتصال کاربران روشن نشد.", "The connection service did not start.")
     live["routing"] = conf["routing"]
     state["active"] = [p["id"] for p in everyone()]
 
@@ -1043,10 +1043,10 @@ def learn_iran(host, ip6=""):
 def remote(server, name, body):
     """Run an action on the other server and wait for its result."""
     if name not in REMOTE:
-        raise Fail("این گزینه اینجا کاربرد نداره.", "Not available on this server.")
+        raise Fail("این گزینه اینجا کاربرد ندارد.", "Not available on this server.")
     seen = peers.get(server)
     if not seen or time.time() - seen["at"] > 75:
-        raise Fail("الان از اینجا به اون سرور دسترسی نیست. از پنل خودش انجامش بده.",
+        raise Fail("الان از اینجا به آن سرور دسترسی نیست. از پنل خودش این کار را انجام دهید.",
                    "That server cannot be reached from here right now. Use its own panel.")
     if state["role"] == "iran":
         target = next(s for s in tunnel_servers() if s["name"] == server)
@@ -1061,7 +1061,7 @@ def remote(server, name, body):
             bell.wait_for(lambda: job in answers, 90)
         if job in answers:
             return answers.pop(job)
-    raise Fail("اون یکی سرور دیر جواب داد. چند ثانیه دیگه دوباره نگاه کن.",
+    raise Fail("سرور دیگر دیر پاسخ داد. چند ثانیهٔ دیگر دوباره نگاه کنید.",
                "The other server did not answer in time. Check again in a few seconds.")
 
 
@@ -1386,7 +1386,7 @@ def act_people_log(b):
 def act_bot_create(b):
     """Make or change the Telegram bot. The token is kept only here and is never sent back."""
     if state["role"] != "foreign":
-        raise Fail("تلگرام توی ایران فیلتره. ربات باید روی سرور خارج باشه.", "Telegram is filtered in Iran. The bot belongs on a foreign server.")
+        raise Fail("تلگرام در ایران فیلتر است. ربات باید روی سرور خارج باشد.", "Telegram is filtered in Iran. The bot belongs on a foreign server.")
     bot.setup(str(b.get("token", "")), str(b.get("admins", "")))
 
 
@@ -1402,7 +1402,7 @@ def act_bot_set(b):
     except (TypeError, ValueError):
         days = -1
     if not bot or not (0 <= days <= 60 and 0 <= percent <= 90):
-        raise Fail("روز باید بین ۰ تا ۶۰ و درصد بین ۰ تا ۹۰ باشه.", "Days must be 0 to 60 and percent 0 to 90.")
+        raise Fail("روز باید بین ۰ تا ۶۰ و درصد بین ۰ تا ۹۰ باشد.", "Days must be 0 to 60 and percent 0 to 90.")
     bot.conf["warn"] = {"days": days, "percent": percent}
     bot.save()
 
@@ -1410,11 +1410,11 @@ def act_bot_set(b):
 def act_bot_say(b):
     text = str(b.get("text", "")).strip()
     if not bot or not bot.view():
-        raise Fail("این سرور ربات نداره.", "This server has no bot.")
+        raise Fail("این سرور ربات ندارد.", "This server has no bot.")
     if not 1 <= len(text) <= 2000:
-        raise Fail("متن اطلاعیه باید بین ۱ تا ۲۰۰۰ حرف باشه.", "The announcement must have 1 to 2000 letters.")
+        raise Fail("متن اطلاعیه باید بین ۱ تا ۲۰۰۰ حرف باشد.", "The announcement must have 1 to 2000 letters.")
     if not bot.say(text):
-        raise Fail("هنوز کسی اشتراکش رو به ربات وصل نکرده.", "Nobody has connected a subscription to the bot yet.")
+        raise Fail("هنوز کسی اشتراکش را به ربات وصل نکرده است.", "Nobody has connected a subscription to the bot yet.")
 
 
 def act_free(b):
@@ -1423,7 +1423,7 @@ def act_free(b):
     except (TypeError, ValueError):
         gb = -1
     if not 0 <= gb <= 1000000:
-        raise Fail("ترافیک رو با عدد بنویس. اگه خالی بذاری شمرده نمی‌شه.", "The traffic must be a number. Empty means it is not counted.")
+        raise Fail("ترافیک را با عدد بنویسید. اگر خالی بگذارید شمرده نمی‌شود.", "The traffic must be a number. Empty means it is not counted.")
     state["free_gb"] = gb
     save()
 
@@ -1620,12 +1620,12 @@ def job_state(unit):
 def start_job(unit, *cmd):
     """Runs outside this service, because updates and restores restart the panel itself."""
     if job_state(unit) == "running":
-        raise Fail("یه کار دیگه هنوز داره انجام می‌شه. یکی دو دقیقه صبر کن.", "Another job is still running. Wait a minute or two.")
+        raise Fail("کار دیگری در حال انجام است. یکی دو دقیقه صبر کنید.", "Another job is still running. Wait a minute or two.")
     run(["systemctl", "reset-failed", unit])
     code, _, err = run(["systemd-run", "-q", "--unit", unit, *cmd])
     if code:
         sys.stderr.write(err[-500:] + "\n")
-        raise Fail("این کار شروع نشد. گزارش سرور رو ببین.", "The job did not start. See the server log.")
+        raise Fail("این کار شروع نشد. گزارش سرور را ببینید.", "The job did not start. See the server log.")
 
 
 def site_state(s):
@@ -1738,11 +1738,11 @@ def require_dns(domain, cdn=CLOUDFLARE):
     if v4 and all(any(x in n for n in cdn) for x in v4):
         return True
     if v4 and all(any(x in n for n in ARVAN) for x in v4):
-        raise Fail("ابر آروان روی این دامنه روشنه. توی بخش DNS آروان خاموشش کن و چند دقیقه بعد دوباره بزن.",
+        raise Fail("ابر آروان روی این دامنه روشن است. آن را در بخش DNS آروان خاموش کنید و چند دقیقه بعد دوباره امتحان کنید.",
                    "This domain is behind the ArvanCloud CDN. Turn the cloud off for this record and try again in a few minutes.")
     now = ", ".join(sorted(found))
-    raise Fail(f"{domain} هنوز به این سرور وصل نیست (الان: {now or 'هیچ‌جا'}). یه رکورد A با آی‌پی {state['host']} براش بساز و "
-               "چند دقیقه بعد دوباره بزن.", f"{domain} points to {now or 'nothing'}. Create an A record "
+    raise Fail(f"{domain} هنوز به این سرور وصل نیست (الان: {now or 'هیچ‌جا'}). یک رکورد A با آی‌پی {state['host']} برای آن بسازید و "
+               "چند دقیقه بعد دوباره امتحان کنید.", f"{domain} points to {now or 'nothing'}. Create an A record "
                f"with {state['host']} and try again in a few minutes.")
 
 
@@ -1751,7 +1751,7 @@ def cli(*args, stdin=None):
     if code:
         text = re.sub(r"\x1b\[[0-9;]*m", "", err).strip().splitlines()
         text = text[-1].replace("ERR ", "") if text else ""
-        raise Fail("سرور قبول نکرد. " + text, text or "The server refused this.")
+        raise Fail("سرور درخواست را نپذیرفت. " + text, text or "The server refused this.")
     return out
 
 
@@ -1796,7 +1796,7 @@ def contact(text):
 def act_label(b):
     text = " ".join(str(b.get("text", "")).split())
     if "{user}" not in text or len(text) > 60 or not text.isprintable() or re.search(r"[{}]", re.sub(r"\{(user|server|protocol)\}", "", text)):
-        raise Fail("قالب باید {user} رو داشته باشه و حداکثر ۶۰ حرف باشه. مثلاً: @Alirewa - {user}",
+        raise Fail("قالب باید {user} را داشته باشد و حداکثر ۶۰ حرف باشد. مثلاً: @Alirewa - {user}",
                    "The template needs {user} and at most 60 letters. Example: @Alirewa - {user}")
     state["label"] = {"text": text, "support": contact(b.get("support", state["label"].get("support"))), "at": now_ms()}
     save()
@@ -1807,9 +1807,9 @@ def act_route(b):
     """Move everyone between the Iran server and the direct way. Their links stay the same."""
     mode = b.get("mode")
     if mode not in ROUTES:
-        raise Fail("این گزینه اینجا کاربرد نداره.", "Use both, iran or direct.")
+        raise Fail("این گزینه اینجا کاربرد ندارد.", "Use both, iran or direct.")
     if mode != "both" and not state["remotes"]:
-        raise Fail("برای این کار هم سرور ایران لازمه هم سرور خارج.", "This needs an Iran server and a foreign server.")
+        raise Fail("برای این کار، هم سرور ایران و هم سرور خارج لازم است.", "This needs an Iran server and a foreign server.")
     state["route"] = {"mode": mode, "at": now_ms()}
     commit()
     share()
@@ -1822,7 +1822,7 @@ def act_guard(b):
         raise Fail("این گزینه پیدا نشد.", "Unknown option.")
     on = not state["guard"][key]
     if key == "bad" and on and not os.path.exists(BAD) and not fetch_bad(True):
-        raise Fail("فهرست آدرس‌های آلوده دانلود نشد. چند دقیقه دیگه دوباره بزن.", "The list could not be downloaded. Try again in a few minutes.")
+        raise Fail("فهرست آدرس‌های آلوده دانلود نشد. چند دقیقهٔ دیگر دوباره امتحان کنید.", "The list could not be downloaded. Try again in a few minutes.")
     state["guard"] = {**state["guard"], key: on, "at": now_ms()}
     commit()
     share()
@@ -1861,12 +1861,12 @@ def act_people_delete(b):
 def act_protocol(b):
     key = b.get("key")
     if key not in PROTOCOLS:
-        raise Fail("همچین پروتکلی نداریم.", "Unknown protocol.")
+        raise Fail("این پروتکل وجود ندارد.", "Unknown protocol.")
     on = not state["protocols"][key]
     if on and key == "reality" and not state["keys"]["sni"]:
         state["keys"]["sni"] = find_sni()
         if not state["keys"]["sni"]:
-            raise Fail("هیچ سایت مناسبی برای Reality از این سرور باز نشد. بعداً دوباره امتحان کن.", "No suitable disguise site opened from this server. Try again later.")
+            raise Fail("هیچ سایت مناسبی برای Reality از این سرور باز نشد. بعداً دوباره امتحان کنید.", "No suitable disguise site opened from this server. Try again later.")
     state["protocols"][key] = on
     commit()
 
@@ -1877,7 +1877,7 @@ def act_domain(b):
     else:
         d = clean_domain(b["domain"])
         if any(s["domain"] == d for s in state["sites"]):
-            raise Fail("این دامنه مال یکی از سایت‌هاته. یه زیردامنهٔ دیگه بده.", "A site already uses this domain. Use another subdomain.")
+            raise Fail("این دامنه متعلق به یکی از سایت‌های شماست. زیردامنهٔ دیگری وارد کنید.", "A site already uses this domain. Use another subdomain.")
         state["cdn"] = bool(require_dns(d))
         state["domain"] = d
     live["cert"] = None
@@ -1892,9 +1892,9 @@ def act_clean(b):
             if ip.version == 4 and not any(ip in n for n in CLOUDFLARE):
                 raise ValueError
     except ValueError:
-        raise Fail("یکی از این آی‌پی‌ها مال کلودفلر نیست.", "Not a Cloudflare IP.")
+        raise Fail("یکی از این آی‌پی‌ها متعلق به کلودفلر نیست.", "Not a Cloudflare IP.")
     if not state["cdn"]:
-        raise Fail("اول دامنه رو ببر پشت کلودفلر.", "Put the domain behind Cloudflare first.")
+        raise Fail("ابتدا دامنه را پشت کلودفلر قرار دهید.", "Put the domain behind Cloudflare first.")
     state["clean"] = ",".join(ips)
     save()
 
@@ -1903,7 +1903,7 @@ def act_sni(b):
     """Change the site that Reality imitates, after checking that it works from here."""
     name = clean_domain(b.get("sni", ""))
     if not find_sni([name]):
-        raise Fail("این سایت به درد این کار نمی‌خوره یا از این سرور باز نمی‌شه. یکی دیگه رو امتحان کن.",
+        raise Fail("این سایت برای این کار مناسب نیست یا از این سرور باز نمی‌شود. سایت دیگری را امتحان کنید.",
                    "This site did not open from this server, or lacks TLS 1.3 and HTTP/2. Try another.")
     state["keys"]["sni"] = name
     commit()
@@ -1912,11 +1912,11 @@ def act_sni(b):
 def new_site(domain):
     """Checks a domain for a new site on this server."""
     if state["role"] != "iran" and not single():
-        raise Fail("روی سرور خارج، پورت ۴۴۳ دست تانله. سایت رو روی سرور ایران بذار.",
+        raise Fail("روی سرور خارج، پورت ۴۴۳ در اختیار تانل است. سایت را روی سرور ایران قرار دهید.",
                    "Port 443 on the foreign server belongs to the tunnel. Put sites on the Iran server.")
     d = clean_domain(domain)
     if d == state["domain"] or any(s["domain"] == d for s in state["sites"]):
-        raise Fail("این دامنه قبلاً اضافه شده.", "This domain is already added.")
+        raise Fail("این دامنه قبلاً اضافه شده است.", "This domain is already added.")
     require_dns(d, CLOUDFLARE + ARVAN)
     return d
 
@@ -1960,7 +1960,7 @@ def act_site_add(b):
     if b.get("kind") == "showcase":
         name, contact = (" ".join(str(b.get(k, "")).split())[:60] for k in ("name", "contact"))
         if contact and not re.fullmatch(r"@[\w.]{2,30}|[\w.+-]+@[\w.-]+\.\w+|[+\d][\d ()-]{6,19}", contact):
-            raise Fail("راه تماس باید ایمیل، شماره یا آیدی اینستاگرام با @ باشه.", "The contact must be an email, a phone number or an Instagram @name.")
+            raise Fail("راه تماس باید ایمیل، شماره یا آیدی اینستاگرام با @ باشد.", "The contact must be an email, a phone number or an Instagram @name.")
         old = next((s for s in state["sites"] if s["kind"] == "showcase" and s["domain"] == b.get("domain")), None)
         d = old["domain"] if old else new_site(b.get("domain", ""))
         name = name or d.split(".")[0].capitalize()
@@ -1975,7 +1975,7 @@ def act_site_add(b):
         image = str(b.get("image", "")).strip()
         if not re.fullmatch(r"[a-z0-9][\w./:@-]{0,199}", image):
             raise Fail("اسم ایمیج درست نیست. مثلاً: nginx:alpine", "Not a valid image name. Example: nginx:alpine")
-        inner = port_number(b.get("port") or 80, 1, "پورت برنامه درست نیست. معمولاً ۸۰ یا ۳۰۰۰ـه.",
+        inner = port_number(b.get("port") or 80, 1, "پورت برنامه درست نیست. معمولاً ۸۰ یا ۳۰۰۰ است.",
                             "The app port is not valid. Usually it is 80 or 3000.")
         d = new_site(b.get("domain", ""))
         port = next(x for x in range(3001, 4000) if x not in taken and not listening(x))
@@ -1983,10 +1983,10 @@ def act_site_add(b):
         commit(users=False, caddy=True)
         start_job(f"alirewa-site-{port}", CLI, "site-run", str(port), image, str(inner))
         return
-    port = port_number(b.get("port"), 1024, "پورت باید بین 1024 تا 65535 باشه. مثلاً: 3001",
+    port = port_number(b.get("port"), 1024, "پورت باید بین 1024 تا 65535 باشد. مثلاً: 3001",
                        "The port must be between 1024 and 65535. Example: 3001")
     if port in taken:
-        raise Fail("این پورت قبلاً استفاده شده.", "This port is already in use.")
+        raise Fail("این پورت قبلاً استفاده شده است.", "This port is already in use.")
     d = new_site(b.get("domain", ""))
     state["sites"].append({"domain": d, "kind": "port", "port": port})
     commit(users=False, caddy=True)
@@ -2004,10 +2004,10 @@ def unpack_site(path, folder):
         with zipfile.ZipFile(path) as z:
             files = [i for i in z.infolist() if not i.is_dir() and not i.filename.startswith("__MACOSX/")]
             if sum(i.file_size for i in files) > 300 * 10 ** 6 or len(files) > 20000:
-                raise Fail("سایت بعد از باز شدن خیلی بزرگه. سقفش ۳۰۰ مگابایته.", "The unpacked site is too big. The limit is 300 MB.")
+                raise Fail("سایت پس از باز شدن بسیار بزرگ است. سقف مجاز ۳۰۰ مگابایت است.", "The unpacked site is too big. The limit is 300 MB.")
             homes = [i.filename[:-len("index.html")] for i in files if re.search(r"(^|/)index\.html$", i.filename)]
             if not homes:
-                raise Fail("توی این ZIP فایل index.html نیست.", "There is no index.html in this ZIP.")
+                raise Fail("در این ZIP فایل index.html نیست.", "There is no index.html in this ZIP.")
             top = min(homes, key=lambda x: x.count("/"))
             shutil.rmtree(folder, ignore_errors=True)
             os.makedirs(folder, 0o755)
@@ -2061,9 +2061,9 @@ def act_service(b):
     """Restart or update this server. Starts a little later, so that the answer gets out first."""
     what = b.get("do")
     if what not in ("restart", "update"):
-        raise Fail("این گزینه اینجا کاربرد نداره.", "Not available on this server.")
+        raise Fail("این گزینه اینجا کاربرد ندارد.", "Not available on this server.")
     if job_state("alirewa-job") == "running":
-        raise Fail("یه کار دیگه هنوز داره انجام می‌شه. یکی دو دقیقه صبر کن.", "Another job is still running. Wait a minute or two.")
+        raise Fail("کار دیگری در حال انجام است. یکی دو دقیقه صبر کنید.", "Another job is still running. Wait a minute or two.")
     threading.Timer(4, lambda: start_job("alirewa-job", CLI, what)).start()
 
 
@@ -2082,7 +2082,7 @@ def restore(data):
     except (tarfile.TarError, KeyError, ValueError, OSError, EOFError, AttributeError, TypeError):
         raise Fail("این فایل، پشتیبانِ این پنل نیست.", "This is not a backup of this panel.")
     if role != state["role"]:
-        raise Fail("این پشتیبان مال اون یکی سروره.", "This backup belongs to the other server.")
+        raise Fail("این پشتیبان مربوط به سرور دیگر است.", "This backup belongs to the other server.")
     with open(os.open(RESTORE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
         f.write(data)
     start_job("alirewa-job", "/bin/bash", "-c", f"{CLI} restore {RESTORE}; rc=$?; rm -f {RESTORE}; exit $rc")
@@ -2091,13 +2091,13 @@ def restore(data):
 def act_tunnel_open(b):
     """A server that worked alone gets ready for an Iran server."""
     if not single():
-        raise Fail("این گزینه اینجا کاربرد نداره.", "Not available on this server.")
+        raise Fail("این گزینه اینجا کاربرد ندارد.", "Not available on this server.")
     if state["sites"]:
-        raise Fail("تانل به پورت ۴۴۳ احتیاج داره. اول سایت‌های این سرور رو حذف کن.",
+        raise Fail("تانل به پورت ۴۴۳ نیاز دارد. ابتدا سایت‌های این سرور را حذف کنید.",
                    "The tunnel needs port 443. Remove the sites of this server first.")
     cli("single", "off")
     if run(["systemctl", "is-active", "-q", "alirewa-tunnel"])[0]:
-        raise Fail("تانل روشن نشد. گزارش سرور رو ببین.", "The tunnel did not start. See the server log.")
+        raise Fail("تانل روشن نشد. گزارش سرور را ببینید.", "The tunnel did not start. See the server log.")
 
 
 def act_tunnel_use(b):
@@ -2106,7 +2106,7 @@ def act_tunnel_use(b):
 
 def act_tunnel_add(b):
     if state["role"] != "iran":
-        raise Fail("توکن رو باید روی سرور ایران وارد کنی.", "The token belongs on the Iran server.")
+        raise Fail("توکن را باید روی سرور ایران وارد کنید.", "The token belongs on the Iran server.")
     first = not tunnel_servers()
     cli("add", "-", stdin=str(b.get("token", "")))
     if first:
@@ -2125,9 +2125,9 @@ def act_tunnel_remove(b):
 
 def act_exit(b):
     if state["role"] != "iran" or b.get("exit") not in ("tunnel", "direct"):
-        raise Fail("این گزینه اینجا کاربرد نداره.", "Not available on this server.")
+        raise Fail("این گزینه اینجا کاربرد ندارد.", "Not available on this server.")
     if b["exit"] == "tunnel" and not tunnel_servers():
-        raise Fail("اول یه سرور خارج اضافه کن.", "Add a foreign server first.")
+        raise Fail("ابتدا یک سرور خارج اضافه کنید.", "Add a foreign server first.")
     state["exit"] = b["exit"]
     commit()
 
@@ -2142,7 +2142,7 @@ def act_test(b):
 
 def act_forget_iran(b):
     if state["role"] != "foreign":
-        raise Fail("این گزینه اینجا کاربرد نداره.", "Not available on this server.")
+        raise Fail("این گزینه اینجا کاربرد ندارد.", "Not available on this server.")
     cli("iran-ip", "none")
     state["remotes"].pop("iran", None)
     peers.pop("iran", None)
@@ -2153,9 +2153,9 @@ def act_forget_iran(b):
 def set_login(user, pw):
     user = user.strip() or state["password"]["user"]
     if not USER_RE.fullmatch(user):
-        raise Fail("نام کاربری باید ۳ تا ۳۲ حرف انگلیسی یا عدد باشه.", "Username: 3 to 32 letters or digits.")
+        raise Fail("نام کاربری باید ۳ تا ۳۲ حرف انگلیسی یا عدد باشد.", "Username: 3 to 32 letters or digits.")
     if len(pw) < 10:
-        raise Fail("رمز جدید باید حداقل ۱۰ کاراکتر باشه.", "The new password needs at least 10 characters.")
+        raise Fail("رمز جدید باید حداقل ۱۰ کاراکتر باشد.", "The new password needs at least 10 characters.")
     state["password"] = {**hash_password(pw), "user": user, "at": now_ms()}
     save()
     sessions.clear()
@@ -2163,7 +2163,7 @@ def set_login(user, pw):
 
 def act_password(b):
     if not check_password(str(b.get("old", ""))):
-        raise Fail("رمز فعلی اشتباهه.", "The current password is wrong.")
+        raise Fail("رمز فعلی اشتباه است.", "The current password is wrong.")
     set_login(str(b.get("user", "")), str(b.get("new", "")))
     share()
 
@@ -2172,7 +2172,7 @@ def act_scan(b):
     """Try random Cloudflare addresses from inside Iran and keep the fastest that open our domain."""
     name = next((e["domain"] for _, e in entries() if e["cdn"]), None)
     if not name:
-        raise Fail("اول دامنهٔ سرور خارج رو ببر پشت کلودفلر.", "Put the foreign server's domain behind Cloudflare first.")
+        raise Fail("ابتدا دامنهٔ سرور خارج را پشت کلودفلر قرار دهید.", "Put the foreign server's domain behind Cloudflare first.")
     nets = [ipaddress.ip_network(n) for n in ("104.16.0.0/13", "172.64.0.0/14", "162.159.0.0/16", "188.114.96.0/22")]
     found = []
     for _ in range(4):
@@ -2218,7 +2218,7 @@ def dispatch(name, body):
         return 400, {"error": e.text}
     except (OSError, subprocess.SubprocessError) as e:
         sys.stderr.write(f"{name}: {e}\n")
-        return 500, {"error": {"fa": "سرور نتونست این کار رو انجام بده. گزارش سرور رو توی تنظیمات ببین.",
+        return 500, {"error": {"fa": "سرور نتوانست این کار را انجام دهد. گزارش سرور را در تنظیمات ببینید.",
                                "en": "The server failed. Log: Alirewa logs"}}
 
 # ------------------------------------------------------------------- http
@@ -2455,15 +2455,15 @@ def clash(p):
 WORDS = {
     "fa": {"dir": "rtl", "title": "اتصال", "lead": "این لینک مخصوص شماست؛ لطفاً از به‌اشتراک‌گذاری آن با دیگران خودداری کنید.",
            "other": "English", "otherlang": "en", "device": "دستگاه", "android": "اندروید", "ios": "آیفون",
-           "windows": "ویندوز", "mac": "مک", "volume": "حجم باقی‌مونده", "time": "زمان باقی‌مونده", "of": "از {}", "used": "مصرف: {}",
-           "nolimit": "نامحدود", "days": "{} روز", "over": "اعتبارت تموم شده. برای تمدید به مدیر پیام بده.",
-           "apps": "برنامه‌ها", "appsnote": "یکی رو نصب کن و «افزودن» رو بزن. اگه این دکمه رو نداشت، لینک اشتراک رو کپی کن و توی برنامه واردش کن.",
-           "appscopy": "یکی رو نصب کن، «کپی همه» رو بزن و توی برنامه از کلیپ‌بورد واردش کن.",
-           "sub": "لینک اشتراک", "app": "افزودن با یک لمس", "appnote": "برنامهٔ خودمون. نصبش کن، بعد «افزودن با یک لمس» رو بزن تا همهٔ سرورها خودشون بیان داخل برنامه.", "getfor": "دانلود برای {}", "missing": "{} هنوز روی این دستگاه نصب نیست.", "code": "کپی شناسهٔ اشتراک", "spare": "زاپاس، اگه لینک بالا باز نشد:", "subnote": "همهٔ سرورها رو یکجا به برنامه اضافه می‌کنه و خودش به‌روز می‌مونه.", "scan": "با برنامهٔ روی گوشی این کد رو اسکن کن.", "close": "بستن",
-           "install": "دانلود", "version": "نسخهٔ {}", "places": "هم‌زمان روی {} دستگاه کار می‌کنه.", "import": "افزودن", "copyall": "کپی همه", "ways": "کانفیگ‌ها، تک‌تک", "waysnote": "اگه یکی وصل نشد، یکی دیگه رو امتحان کن.", "way": "مسیر",
+           "windows": "ویندوز", "mac": "مک", "volume": "حجم باقی‌مانده", "time": "زمان باقی‌مانده", "of": "از {}", "used": "مصرف: {}",
+           "nolimit": "نامحدود", "days": "{} روز", "over": "اعتبار اشتراک شما به پایان رسیده است. برای تمدید به مدیر پیام دهید.",
+           "apps": "برنامه‌ها", "appsnote": "یکی از برنامه‌ها را نصب کنید و «افزودن» را بزنید. اگر این دکمه وجود نداشت، لینک اشتراک را کپی و در برنامه وارد کنید.",
+           "appscopy": "یکی از برنامه‌ها را نصب کنید، «کپی همه» را بزنید و در برنامه از کلیپ‌بورد وارد کنید.",
+           "sub": "لینک اشتراک", "app": "افزودن با یک لمس", "appnote": "برنامهٔ اختصاصی ما. ابتدا آن را نصب کنید، سپس «افزودن با یک لمس» را بزنید تا همهٔ سرورها خودکار به برنامه اضافه شوند.", "getfor": "دانلود برای {}", "missing": "{} هنوز روی این دستگاه نصب نیست.", "code": "کپی شناسهٔ اشتراک", "spare": "لینک جایگزین، اگر لینک بالا باز نشد:", "subnote": "همهٔ سرورها را یکجا به برنامه اضافه می‌کند و خودکار به‌روز می‌ماند.", "scan": "با برنامهٔ روی گوشی این کد را اسکن کنید.", "close": "بستن",
+           "install": "دانلود", "version": "نسخهٔ {}", "places": "هم‌زمان روی {} دستگاه کار می‌کند.", "import": "افزودن", "copyall": "کپی همه", "ways": "کانفیگ‌ها به‌صورت جداگانه", "waysnote": "اگر یکی وصل نشد، مورد دیگری را امتحان کنید.", "way": "مسیر",
            "iran": "از طریق ایران", "direct": "مستقیم به {}",
-           "file": "دانلود فایل", "copy": "کپی", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن رو کپی کن",
-           "yes": "الان به وی‌پی‌ان وصلی", "no": "الان به وی‌پی‌ان وصل نیستی"},
+           "file": "دانلود فایل", "copy": "کپی", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن را کپی کنید",
+           "yes": "اکنون به وی‌پی‌ان متصل هستید", "no": "اکنون به وی‌پی‌ان متصل نیستید"},
     "en": {"dir": "ltr", "title": "Connect", "lead": "This link is personal. Please do not share it with others.",
            "other": "فارسی", "otherlang": "fa", "device": "Device", "android": "Android", "ios": "iPhone",
            "windows": "Windows", "mac": "Mac", "volume": "Data left", "time": "Time left", "of": "of {}", "used": "Used: {}",
@@ -2721,7 +2721,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise ValueError
         except ValueError:
-            return self.json(400, {"error": {"fa": "درخواست خونده نشد.", "en": "Bad request."}})
+            return self.json(400, {"error": {"fa": "درخواست خوانده نشد.", "en": "Bad request."}})
         name = path[len(base):]
         if name == "login":
             return self.login(body)
@@ -2750,13 +2750,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(401, {"error": "login"})
         limit = 100 if name == "sites/upload" else 5
         if not 0 < size <= limit * 10 ** 6:
-            return self.json(400, {"error": {"fa": f"فایل باید کمتر از {limit} مگابایت باشه.", "en": f"The file must be under {limit} MB."}})
+            return self.json(400, {"error": {"fa": f"فایل باید کمتر از {limit} مگابایت باشد.", "en": f"The file must be under {limit} MB."}})
         try:
             with tempfile.TemporaryFile() as f:
                 while size:
                     part = self.rfile.read(min(size, 1 << 16))
                     if not part:
-                        return self.json(400, {"error": {"fa": "آپلود نصفه موند. دوباره بزن.", "en": "The upload stopped halfway. Try again."}})
+                        return self.json(400, {"error": {"fa": "آپلود کامل نشد. دوباره امتحان کنید.", "en": "The upload stopped halfway. Try again."}})
                     f.write(part)
                     size -= len(part)
                 f.seek(0)
@@ -2770,7 +2770,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json(400, {"error": e.text})
         except OSError as e:
             sys.stderr.write(f"upload: {e}\n")
-            self.json(500, {"error": {"fa": "فایل ذخیره نشد. شاید دیسک پره.", "en": "The file was not saved. The disk may be full."}})
+            self.json(500, {"error": {"fa": "فایل ذخیره نشد. ممکن است دیسک پر باشد.", "en": "The file was not saved. The disk may be full."}})
 
     def peer(self, what, size):
         """Requests from the Iran panel, which arrive through the tunnel only."""
@@ -2794,13 +2794,13 @@ class Handler(BaseHTTPRequestHandler):
         ip, now = self.client(), time.time()
         recent = [t for t in failures.get(ip, []) if t > now - 900]
         if len(recent) >= 6:
-            return self.json(429, {"error": {"fa": "زیاد اشتباه زدی. یه ربع دیگه امتحان کن.", "en": "Too many attempts. Try again in 15 minutes."}})
+            return self.json(429, {"error": {"fa": "تعداد تلاش‌های ناموفق زیاد است. ۱۵ دقیقهٔ دیگر امتحان کنید.", "en": "Too many attempts. Try again in 15 minutes."}})
         if len(failures) > 5000:
             failures.clear()
         failures[ip] = recent + [now]  # counted before the slow check, so parallel guesses count too
         good = check_password(str(body.get("password", ""))[:200])
         if not good or str(body.get("user", "")).strip().lower() != state["password"]["user"].lower():
-            return self.json(403, {"error": {"fa": "نام کاربری یا رمز اشتباهه.", "en": "Wrong username or password."}})
+            return self.json(403, {"error": {"fa": "نام کاربری یا رمز اشتباه است.", "en": "Wrong username or password."}})
         failures.pop(ip, None)
         for k in [k for k, t in sessions.items() if t < now]:
             del sessions[k]
