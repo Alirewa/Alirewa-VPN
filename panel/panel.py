@@ -1644,7 +1644,7 @@ def overview():
     found = all_devices()
     return {"me": my_id(), "age": round(time.time() - STARTED), "user": state["password"]["user"], "route": state["route"]["mode"], "label": state["label"]["text"], "support": state["label"].get("support", ""), "servers": servers, "ports": {k: {"port": p, "net": n} for k, (p, n) in PROTOCOLS.items()},
             "apps": {k: [{"name": a["name"], "icon": a["icon"], **app_links(a)} for a in v] for k, v in APPS.items()},
-            "people": [{"id": p["id"], "name": p["name"], "on": p["on"], "token": p["token"], "message": {x: invite(p, x) for x in INVITE},
+            "people": [{"id": p["id"], "name": p["name"], "on": p["on"], "token": p["token"], "message": {x: invite(p, x) for x in INVITE}, "license": license_code(p),
                         "used": used(p), "quota": p["quota"], "expires": p["expires"], "active": allowed(p),
                         "limit": p["devices"], "wait": p["wait"], "monthly": bool(p["period"]), "log": bool(p["log"]),
                         "renew": p["cycle"] + p["period"] * 86400 if p["period"] else 0,
@@ -2255,6 +2255,28 @@ def subscriptions(p):
     return sorted(found.items(), key=lambda x: (x[0] != "iran", x[0]))
 
 
+def license_code(p):
+    """One code for the Alirewa VPN app: where to ask, and for whom. It opens what the subscription link opens.
+    The addresses are only a hint for networks where DNS fails; the app still checks the certificate of the domain."""
+    hosts = ",".join(a["host"] + (f"={a['ip']}" if a["ip"] else "") for a in askable(p))
+    return "AL1." + base64.urlsafe_b64encode(f"{hosts}/{p['token']}".encode()).decode().rstrip("=") if hosts else ""
+
+
+def askable(p):
+    where = dict(entries())
+    return [{"host": urlsplit(u).netloc, "ip": where[k]["host"] if k in where and not where[k]["cdn"] else ""} for k, u in subscriptions(p)]
+
+
+def app_data(p):
+    """What the Alirewa VPN app shows and connects with. "ask" has the addresses too, for networks with broken DNS."""
+    where = {k: e for k, e in entries()}
+    return {"v": 1, "name": p["name"], "active": allowed(p), "used": used(p), "quota": p["quota"], "expires": p["expires"], "wait": p["wait"],
+            "devices": p["devices"], "support": state["label"].get("support", ""), "log": bool(p.get("log")), "time": int(time.time()),
+            "ask": askable(p),
+            "servers": [{"id": k, "country": "IR" if k == "iran" else where[k].get("country", ""),
+                         "links": [{"key": x, "text": t} for x, t in found if x != "wireguard"]} for k, found in all_links(p, True)]}
+
+
 INVITE = {
     "fa": ("لینک اشتراک شما:", "لینک ساب داخلی (بدون فیلترشکن باز می‌شود):", "لینک ساب خارجی (ممکن است بدون فیلترشکن باز نشود):",
            "نام اشتراک: {}", "حجم اشتراک: {}", "{} گیگابایت", "مدت اشتراک: {}", "{} روز", "نامحدود", "پشتیبانی تلگرام: {}"),
@@ -2338,7 +2360,7 @@ WORDS = {
            "nolimit": "نامحدود", "days": "{} روز", "over": "اعتبارت تموم شده. برای تمدید به مدیر پیام بده.",
            "apps": "برنامه‌ها", "appsnote": "یکی رو نصب کن و «افزودن» رو بزن. اگه این دکمه رو نداشت، لینک اشتراک رو کپی کن و توی برنامه واردش کن.",
            "appscopy": "یکی رو نصب کن، «کپی همه» رو بزن و توی برنامه از کلیپ‌بورد واردش کن.",
-           "sub": "لینک اشتراک", "spare": "زاپاس، اگه لینک بالا باز نشد:", "subnote": "همهٔ سرورها رو یکجا به برنامه اضافه می‌کنه و خودش به‌روز می‌مونه.", "scan": "با برنامهٔ روی گوشی این کد رو اسکن کن.", "close": "بستن",
+           "sub": "لینک اشتراک", "app": "باز کردن در Alirewa VPN", "code": "کپی شناسهٔ اشتراک", "spare": "زاپاس، اگه لینک بالا باز نشد:", "subnote": "همهٔ سرورها رو یکجا به برنامه اضافه می‌کنه و خودش به‌روز می‌مونه.", "scan": "با برنامهٔ روی گوشی این کد رو اسکن کن.", "close": "بستن",
            "install": "دانلود", "version": "نسخهٔ {}", "places": "هم‌زمان روی {} دستگاه کار می‌کنه.", "import": "افزودن", "copyall": "کپی همه", "ways": "کانفیگ‌ها، تک‌تک", "waysnote": "اگه یکی وصل نشد، یکی دیگه رو امتحان کن.", "way": "مسیر",
            "iran": "از طریق ایران", "direct": "مستقیم به {}",
            "file": "دانلود فایل", "copy": "کپی", "qr": "کد QR", "copied": "کپی شد", "copythis": "این متن رو کپی کن",
@@ -2350,7 +2372,7 @@ WORDS = {
            "nolimit": "Unlimited", "days": "{} days", "over": "Your plan has ended. Ask the admin to renew it.",
            "apps": "Apps", "appsnote": "Install one and press Import. If it has no such button, copy the subscription link and add it in the app.",
            "appscopy": "Install one, press Copy all, then import from the clipboard in the app.",
-           "sub": "Subscription link", "spare": "Spare, if the link above does not open:", "subnote": "Adds every server to the app at once and keeps them up to date.", "scan": "Scan this code with the app on your phone.", "close": "Close",
+           "sub": "Subscription link", "app": "Open in Alirewa VPN", "code": "Copy the subscription ID", "spare": "Spare, if the link above does not open:", "subnote": "Adds every server to the app at once and keeps them up to date.", "scan": "Scan this code with the app on your phone.", "close": "Close",
            "install": "Download", "version": "Version {}", "places": "Works on {} devices at the same time.", "import": "Import", "copyall": "Copy all", "ways": "Configs, one by one", "waysnote": "If one does not connect, try another.", "way": "Route",
            "iran": "Through Iran", "direct": "Direct to {}",
            "file": "Get file", "copy": "Copy", "qr": "QR code", "copied": "Copied", "copythis": "Copy this text",
@@ -2396,9 +2418,11 @@ def person_page(p, lang):
     everything = "\n".join(t for _, items in found for k, t in items if k != "wireguard")
     spare = "".join(f'<p class="small">{w["spare"]}</p><div class="linkbox"><code dir="ltr">{html.escape(u)}</code>{copy(u, w["copy"], " btn--quiet")}</div>'
                     for k, u in subscriptions(p) if k != my_id())
+    code = license_code(p)
+    mine = f'<div class="actions"><a class="btn" href="alirewa://{code}" data-icon="key">{w["app"]}</a>{copy(code, w["code"], " btn--quiet")}</div>' if code else ""
     subscribe = (f'<section class="card sub"><div class="stack"><h2>{w["sub"]}</h2><p class="note">{w["subnote"]}</p></div>'
                  f'<div class="sub-do"><code class="code" dir="ltr">{html.escape(sub)}</code><div class="actions">{copy(sub, w["copy"], " btn--primary")}'
-                 f'{scan("sub/sub", w["sub"], sub)}</div>{spare}</div><img class="qr" src="{p["token"]}/sub/sub.svg" alt="{w["qr"]}"></section>') if sub else ""
+                 f'{scan("sub/sub", w["sub"], sub)}</div>{mine}{spare}</div><img class="qr" src="{p["token"]}/sub/sub.svg" alt="{w["qr"]}"></section>') if sub else ""
     guides = ""
     for device, apps in APPS.items():
         rows = []
@@ -2552,6 +2576,10 @@ class Handler(BaseHTTPRequestHandler):
             own = {state["host"], live["exit_ip"], "127.0.0.1"} - {""}
             own |= {s["ip"] for s in tunnel_servers()} | {e["host"] for e in state["remotes"].values()}
             return self.json(200, {"vpn": self.client() in own})
+        if rest == "/app":
+            with lock:
+                data = app_data(p)
+            return self.json(200, data)
         if rest == "/sub":
             if "text/html" in self.headers.get("Accept", ""):  # opened in a browser: show the page
                 return self.reply(302, extra=[("Location", f"/u/{token}")])

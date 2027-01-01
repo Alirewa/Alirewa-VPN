@@ -267,6 +267,15 @@ check "family page says vpn or not" bash -c "curl -kfsS '$PAGE/me' | grep -q vpn
 check "QR code" bash -c "curl -kfsS '$PAGE/iran/wireguard.svg' | grep -q '<svg'"
 check "wireguard file" bash -c "curl -kfsS '$PAGE/main/alirewa.conf' | grep -q PrivateKey"
 check "subscription has every link" bash -c "curl -kfsS '$PAGE/sub' | base64 -d | grep -c : | grep -qE '^[5-8]$'"
+check "the app gets everything with one code" python3 - "$(api iran state | python3 -c "import json,sys; print(next(p['license'] for p in json.load(sys.stdin)['people'] if p['token'] in '$PAGE'))")" "$PAGE" <<'PY'
+import base64, json, ssl, sys, urllib.request
+c = sys.argv[1]
+assert c.startswith("AL1."), c
+hosts, token = base64.urlsafe_b64decode(c[4:] + "=" * (-len(c[4:]) % 4)).decode().split("/")
+assert token in sys.argv[2] and hosts
+d = json.load(urllib.request.urlopen(sys.argv[2] + "/app", context=ssl._create_unverified_context(), timeout=10))
+assert d["v"] == 1 and d["active"] and d["servers"] and all(x["text"] for s in d["servers"] for x in s["links"]), d
+PY
 check "subscription says what is left" bash -c "curl -kfsSi '$PAGE/sub' | grep -i 'subscription-userinfo: upload=0; download='"
 check "browser sees a page, not the subscription" bash -c "curl -kfsSi -H 'Accept: text/html' '$PAGE/sub' | grep -i '^location: /u/'"
 check "clash app accepts its subscription" bash -c "
