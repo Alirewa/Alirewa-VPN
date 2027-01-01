@@ -452,9 +452,9 @@ check "the user gets it" soon grep -q 'Hello from the panel' /srv/foreign/root/t
 check "the token is in no log" in_m foreign bash -c "! journalctl --no-pager | grep -q '$BOT'"
 check "remove the bot" api iran bot/remove '{"server":"main"}'
 check "it is gone" soon api_is iran "not S['main']['bot']"
-check "and can be made again without a restart" bot_new foreign "$BOT"
+check "and can be made again without a restart" bot_new iran "$BOT"
 check "it is back" soon api_is iran "S['main']['bot']['name'] == 'alirewa_test_bot'"
-check "remove it again" api foreign bot/remove '{"server":"main"}'
+check "remove it again" api iran bot/remove '{"server":"main"}'
 api iran live >/tmp/live || true
 check "who is online and the load, in one small answer" python3 -c "import json; d=json.load(open('/tmp/live')); assert len(d['servers']) == 2 and d['people']['$BID']['devices'] and 'cpu' in d['servers'][0]['machine']"
 kill "$(cat /tmp/phone2.pid)" "$(cat /tmp/phone3.pid)"
