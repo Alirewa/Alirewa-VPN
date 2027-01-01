@@ -715,13 +715,13 @@ panel_edit() {
   return $rc
 }
 
-use_tunnel() { panel_edit do tunnel/exit exit=tunnel && ok "The Iran server now uses the tunnel"; }
+use_tunnel() { panel_edit act tunnel/exit exit=tunnel && ok "The Iran server now uses the tunnel"; }
 
 cmd_domain() {
   local d=${1:-}
   [[ -n $d ]] || d=$(ask "Domain (example: vpn.example.com): ")
   echo "Its A record must point to this server, directly or through Cloudflare."
-  panel_edit do domain "domain=$d" || return 1
+  panel_edit act domain "domain=$d" || return 1
   echo "Waiting for the SSL certificate (port 80 must be open)"
   local i
   for i in $(seq 24); do
@@ -782,7 +782,7 @@ cmd_cdn() {
 }
 
 cmd_clean() {
-  if (($#)); then panel_edit do clean "clean=$1" && ok "Saved. Everyone's page has the new link."
+  if (($#)); then panel_edit act clean "clean=$1" && ok "Saved. Everyone's page has the new link."
   else
     echo "Trying Cloudflare addresses, about 20 seconds"
     panel scan

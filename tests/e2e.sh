@@ -28,6 +28,12 @@ setup() {
   debootstrap --variant=minbase --components=main,universe --include=caddy,qrencode,systemd,systemd-sysv,dbus,iproute2,curl,ca-certificates,unzip,openssl,python3,procps,kmod \
     noble /srv/base http://archive.ubuntu.com/ubuntu >/tmp/deb.log 2>&1 || { tail /tmp/deb.log; exit 1; }
   sysctl -qw net.ipv4.ip_forward=1
+  # the addresses are set by hand below; networkd on either side must not touch them
+  mkdir -p /run/systemd/network
+  printf '[Match]\nName=ve-*\n[Link]\nUnmanaged=yes\n' >/run/systemd/network/00-test.network
+  networkctl reload || true
+  ln -sf /dev/null /srv/base/etc/systemd/system/systemd-networkd.service
+  ln -sf /dev/null /srv/base/etc/systemd/system/systemd-networkd.socket
   iptables -t nat -A POSTROUTING -s 10.9.1.0/24 ! -d 10.9.0.0/16 -j MASQUERADE
   iptables -N CUT; iptables -N LINK
   iptables -I FORWARD -j LINK; iptables -I FORWARD -j CUT
@@ -45,6 +51,8 @@ setup() {
     nsenter -t "$p" -n sh -c "ip addr add 10.9.$i.2/24 dev host0; ip link set host0 up; ip route add default via 10.9.$i.1"
     i=$((i + 1))
   done
+  for _ in $(seq 20); do in_m iran bash -c "echo >/dev/tcp/$F/9" 2>&1 | grep -q refused && break; sleep 0.5; done
+  in_m iran bash -c "echo >/dev/tcp/$F/9" 2>&1 | grep -q refused || { echo "test network is broken"; ip -br a; exit 1; }
   iptables -A LINK -i ve-iran -o ve-foreign -j ACCEPT
   iptables -A LINK -i ve-iran -j REJECT
   iptables -A LINK -i ve-foreign -j ACCEPT
@@ -128,7 +136,8 @@ check "wrong password refused" not api iran login admin nope
 check "reset username and password" in_m foreign $AT reset boss $PW
 check "old username refused" not api foreign login admin $PW
 check "foreign panel login" api foreign login boss $PW
-check "the same login reaches the iran panel" soon api iran login boss $PW
+for _ in 1 2 3 4; do sleep 7; api iran login boss $PW >/dev/null 2>&1 && break; done
+check "the same login reaches the iran panel" api iran login boss $PW
 check "post without the panel header refused" not in_m iran bash -c 'curl -kfsS -b /root/jar -d "{}" "$(Alirewa link)api/people/add"'
 check "services run" in_m iran $AT status
 check "foreign: every protocol connects" all_ok foreign

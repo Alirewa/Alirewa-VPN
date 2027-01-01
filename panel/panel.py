@@ -556,6 +556,7 @@ def merge(msg, sender):
                 and re.fullmatch("[0-9a-f]{128}", pw["hash"]) and USER_RE.fullmatch(pw["user"]):
             state["password"], changed = {k: pw[k] for k in ("salt", "hash", "user", "at")}, True
             sessions.clear()
+            failures.clear()  # a new login was set on the other server
         if changed:
             commit()
         if state["remotes"].get(sender) != msg["entry"]:
@@ -1430,7 +1431,7 @@ def main():
         new = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else secrets.token_urlsafe(9)
         set_login(sys.argv[2] if len(sys.argv) > 2 else "", new)
         print(f"Username:  {state['password']['user']}\nPassword:  {new}")
-    elif cmd == "do":  # do ACTION key=value ... ; only while the panel service is stopped
+    elif cmd == "act":  # act ACTION key=value ... ; only while the panel service is stopped
         load()
         ACTIONS[sys.argv[2]](dict(x.split("=", 1) for x in sys.argv[3:]))
     elif cmd == "scan":
