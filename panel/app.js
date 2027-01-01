@@ -1,188 +1,260 @@
 'use strict';
 const $ = s => document.querySelector(s);
 const view = $('#view'), toast = $('#toast');
-let data = null, failed = '', timer, busy = false;
-const open = new Set();      // people whose links are unfolded
-const confirming = new Set(); // people waiting for a second tap on delete
-let qrShown = '', token = '';
+let lang = localStorage.lang === 'en' ? 'en' : 'fa';
+const L = (fa, en) => lang === 'fa' ? fa : en;
+let data = null, failed = null, timer, busy = false, token = '', qrShown = '', testing = false, scanning = false;
+const open = new Set(), confirming = new Set();
 
-const NAME = { reality: 'Reality', ws: 'WebSocket', xhttp: 'XHTTP', hysteria: 'Hysteria2', wireguard: 'WireGuard', shadowsocks: 'Shadowsocks', reverse: 'معکوس' };
+// ---------------------------------------------------------------- words
+const NAME = { reality: 'Reality', ws: 'WebSocket', xhttp: 'XHTTP', hysteria: 'Hysteria2', wireguard: 'WireGuard', shadowsocks: 'Shadowsocks' };
+const method = k => k === 'reverse' ? L('معکوس', 'Reverse') : `<bdi>${NAME[k] || esc(k)}</bdi>`;
 const ABOUT = {
-  reality: 'انتخاب اول. ترافیکش شبیه یک سایت معمولی است.',
-  ws: 'از دامنهٔ خودت رد می‌شود.',
-  hysteria: 'برای خط ضعیف و پر از قطعی.',
-  wireguard: 'ساده‌ترین راه برای آیفون و مک.',
-  shadowsocks: 'سبک و سازگار با بیشتر برنامه‌ها.',
+  reality: () => L('شبیه بازدید از یک سایت معمولی. انتخاب اول', 'Looks like a visit to an ordinary site. First choice'),
+  ws: () => L('از پشت کلودفلر هم کار می‌کند، حتی وقتی آی‌پی سرور بسته شده', 'Also works behind Cloudflare, even when the server IP is blocked'),
+  hysteria: () => L('برای خط ضعیف و پر از قطعی', 'For weak lines with packet loss'),
+  wireguard: () => L('ساده‌ترین راه برای آیفون و مک', 'The simplest way on iPhone and Mac'),
+  shadowsocks: () => L('سبک و سازگار با بیشتر برنامه‌ها', 'Light, works in most apps'),
 };
-const nf = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 1 });
-const plain = new Intl.NumberFormat('fa-IR', { useGrouping: false });
+const PATH = {
+  reality: () => L('شبیه سایت معمولی روی پورت ۴۴۳', 'Looks like a normal site on port 443'),
+  xhttp: () => L('همان استتار با بسته‌های خردشده', 'Same disguise, split into small requests'),
+  hysteria: () => L('پروتکل UDP، سریع روی خط ضعیف', 'UDP, fast on weak lines'),
+  reverse: () => L('سرور خارج به ایران وصل می‌شود، برای وقتی خروجی ایران بسته است', 'The foreign server dials Iran, for when outgoing traffic is blocked'),
+};
+const SITE = { youtube: () => L('یوتیوب', 'YouTube'), telegram: () => L('تلگرام', 'Telegram'), instagram: () => L('اینستاگرام', 'Instagram'), x: () => L('ایکس', 'X') };
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const n = (x, d = 0) => new Intl.NumberFormat(lang === 'fa' ? 'fa-IR' : 'en-US', { maximumFractionDigits: d }).format(x);
+const ltr = s => `<bdi dir="ltr" class="num">${esc(s)}</bdi>`;
+const ms = x => `<span class="num">${n(x)} ${L('میلی‌ثانیه', 'ms')}</span>`;
 function size(b) {
-  const u = ['بایت', 'کیلوبایت', 'مگابایت', 'گیگابایت', 'ترابایت'];
+  const u = L(['بایت', 'کیلوبایت', 'مگابایت', 'گیگابایت', 'ترابایت'], ['B', 'KB', 'MB', 'GB', 'TB']);
   let i = 0;
   while (b >= 1000 && i < 4) { b /= 1000; i++; }
-  return nf.format(i < 2 ? Math.round(b) : b) + ' ' + u[i];
+  return n(b, i < 2 ? 0 : 1) + ' ' + u[i];
 }
-function ago(t) {
-  if (!t) return 'هنوز وصل نشده';
-  const m = Math.max(1, Math.round((Date.now() / 1000 - t) / 60));
-  if (m < 60) return nf.format(m) + ' دقیقه پیش';
-  if (m < 1440) return nf.format(Math.round(m / 60)) + ' ساعت پیش';
-  return nf.format(Math.round(m / 1440)) + ' روز پیش';
+function span(sec) {
+  const m = Math.max(1, Math.round(sec / 60));
+  return m < 60 ? n(m) + L(' دقیقه', ' min') : m < 1440 ? n(Math.round(m / 60)) + L(' ساعت', ' h') : n(Math.round(m / 1440)) + L(' روز', ' d');
 }
-const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const ago = t => span(Date.now() / 1000 - t) + L(' پیش', ' ago');
+
+const I = {
+  overview: '<path d="M4 13a8 8 0 0 1 16 0"/><path d="M12 13l4-4"/><path d="M4 17h16"/>',
+  family: '<circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M16 5.5a3 3 0 0 1 0 5"/><path d="M17.5 14.5a5.5 5.5 0 0 1 3 4.5"/>',
+  tunnel: '<path d="M3 18v-5a9 9 0 0 1 18 0v5"/><path d="M8 18v-5a4 4 0 0 1 8 0v5"/><path d="M3 18h18"/>',
+  protocols: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+  settings: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+  phone: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
+  server: '<rect x="4" y="5" width="16" height="6" rx="1.5"/><rect x="4" y="13" width="16" height="6" rx="1.5"/><path d="M8 8h.01M8 16h.01"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+  lang: '<path d="M4 6h9M8.5 4v2M11 6c-1 4-3.5 6.5-7 8M6 9c1 2.5 3 4 5.5 5"/><path d="M12.5 20l4-9 4 9M14 17h5"/>',
+  theme: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>',
+  out: '<path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9"/>',
+  yes: '<path d="M5 12.5l4.5 4.5L19 7"/>', no: '<path d="M6 6l12 12M18 6L6 18"/>',
+};
+const icon = k => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
+const MARK = '<svg viewBox="0 0 28 20" aria-hidden="true"><path d="M5 15C9 15 9 5 14 5s5 10 9 10" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="4" cy="15" r="4" fill="currentColor"/><circle cx="24" cy="15" r="4" fill="currentColor"/></svg>';
+const brand = `<p class="brand">${MARK}<bdi>Alirewa</bdi></p>`;
+const mark = (ok, text) => `<span class="mark ${ok ? 'ok' : 'bad'}">${icon(ok ? 'yes' : 'no')}${text}</span>`;
+const tools = () => `<button type="button" data-tool="lang">${icon('lang')}<span>${L('English', 'فارسی')}</span></button>
+  <button type="button" data-tool="theme">${icon('theme')}<span>${document.documentElement.dataset.theme === 'dark' ? L('تم روشن', 'Light theme') : L('تم تیره', 'Dark theme')}</span></button>`;
+
+// ---------------------------------------------------------------- talking to the server
 function say(text) {
   toast.textContent = text;
   toast.classList.add('on');
   clearTimeout(timer);
-  timer = setTimeout(() => toast.classList.remove('on'), 3000);
+  timer = setTimeout(() => toast.classList.remove('on'), 3500);
 }
 function copyText(text) {
-  const ok = () => say('کپی شد'), no = () => prompt('این متن را کپی کن', text);
+  const ok = () => say(L('کپی شد', 'Copied')), no = () => prompt(L('این متن را کپی کن', 'Copy this text'), text);
   navigator.clipboard ? navigator.clipboard.writeText(text).then(ok, no) : no();
 }
-
+class Refused extends Error { constructor(text) { super(text.en); this.text = text; } }
 async function call(path, body) {
-  const r = await fetch('api/' + path, body === undefined ? {} :
-    { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Panel': '1' }, body: JSON.stringify(body) });
+  let r;
+  try {
+    r = await fetch('api/' + path, body === undefined ? {} :
+      { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Panel': '1' }, body: JSON.stringify(body) });
+  } catch {
+    throw new Refused({ fa: 'این پنل الان جواب نمی‌دهد. پنل را از آی‌پی سرور دیگر باز کن.', en: 'This panel does not answer now. Open the panel on the other server.' });
+  }
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401) { login(); throw new Error(''); }
-  if (!r.ok) throw new Error(j.error || 'سرور جواب نداد.');
+  if (r.status === 401) { login(); throw new Refused({ fa: '', en: '' }); }
+  if (!r.ok) throw new Refused(j.error && j.error.fa ? j.error : { fa: 'سرور جواب نداد', en: 'The server did not answer' });
   return j;
 }
 function login() {
   data = null;
   $('#app').hidden = true;
-  $('#login').hidden = false;
-  $('#pw').focus();
+  const box = $('#login');
+  box.hidden = false;
+  box.innerHTML = `<form class="card" id="login-form">${brand}<h1>${L('ورود به پنل', 'Sign in')}</h1>
+    <div class="field"><label for="user">${L('نام کاربری', 'Username')}</label><input id="user" name="user" dir="ltr" autocomplete="username" autocapitalize="none" required></div>
+    <div class="field"><label for="pw">${L('رمز عبور', 'Password')}</label><input id="pw" name="password" type="password" dir="ltr" autocomplete="current-password" required></div>
+    <p class="error" role="alert" hidden></p><button class="btn btn--primary">${L('ورود', 'Sign in')}</button>
+    <p class="small">${L('اگر یادت رفته، روی سرور بزن', 'Forgot it? On the server, run')} <bdi><code>Alirewa reset</code></bdi></p></form><div class="tools">${tools()}</div>`;
+  $('#user').focus();
 }
 async function refresh() {
   if (busy) return;
   try {
     data = await call('state');
-    failed = '';
+    failed = null;
   } catch (e) {
     if (!e.message) return;
-    failed = e.message;
+    failed = e.text;
   }
   $('#login').hidden = true;
   $('#app').hidden = false;
-  // never redraw under someone who is typing
-  if (!view.contains(document.activeElement) || !document.activeElement.matches('input')) draw();
+  if (!(view.contains(document.activeElement) && document.activeElement.matches('input'))) draw(); // never redraw under typing
+}
+
+// ---------------------------------------------------------------- pieces
+const iran = () => data.servers.find(s => s.role === 'iran');
+const foreign = () => data.servers.filter(s => s.role === 'foreign');
+const title = s => s.role === 'iran' ? L('ایران', 'Iran') : L('خارج', 'Foreign') + (foreign().length > 1 ? ` <bdi>${esc(s.id)}</bdi>` : '');
+const known = s => s.machine !== undefined;
+const error = '<p class="error" role="alert" hidden></p>';
+const away = s => `<p class="note">${s.age === null ? L('هنوز از این سرور خبری نرسیده', 'No word from this server yet') : L('از ', 'Last seen ') + (s.age ? span(s.age) : '') + L(' پیش خبری نیست', ' ago')}</p>`;
+const sum = pid => data.servers.filter(known).reduce((a, s) => {
+  const u = s.usage[pid];
+  return u ? { total: a.total + u.up + u.down, seen: Math.max(a.seen, u.seen), online: a.online || (s.online && u.online) } : a;
+}, { total: 0, seen: 0, online: false });
+const testButton = () => `<button class="btn" data-act="test"${testing ? ' disabled' : ''}>${testing ? L('در حال آزمایش', 'Testing') : L('آزمایش دوباره', 'Test again')}</button>`;
+function best(t) {
+  const up = t.paths.filter(p => p.ms !== null);
+  return t.mode === 'auto' ? up.sort((a, b) => a.ms - b.ms)[0] : t.paths.find(p => p.tag === t.mode);
+}
+function health() {
+  const ir = iran(), out = foreign();
+  if (ir && known(ir) && ir.online) {
+    const t = ir.tunnel;
+    if (!t.servers.length) return ['warn', L('سرور خارج وصل نیست', 'No foreign server'), L('سایت‌های فیلترشده باز نمی‌شوند. در بخش تانل، توکن سرور خارج را اضافه کن.', 'Filtered sites stay closed. Add the foreign server token under Tunnel.')];
+    if (t.exit === 'direct') return ['warn', L('تانل خاموش است', 'Tunnel is off'), L('سرور ایران مستقیم به اینترنت ایران وصل است و فیلترینگ را رد نمی‌کند.', 'The Iran server uses Iranian internet directly, so filtering stays.')];
+    if (!t.checked) return ['warn', L('در حال سنجیدن مسیرها', 'Checking the paths'), ''];
+    if (t.exit_ip) return ['ok', L('تانل وصل است', 'Tunnel is connected'), ''];
+    return ['bad', L('تانل قطع است', 'Tunnel is down'), L('هیچ مسیری جواب نمی‌دهد. لینک‌های «مستقیم» را امتحان کن.', 'No path answers. Try the “Direct” links.')];
+  }
+  if (ir) return ['bad', L('سرور ایران از اینجا دیده نمی‌شود', 'The Iran server is not visible from here'), L('اتصال مستقیم خانواده به سرور خارج جدا کار می‌کند.', 'Direct connections to the foreign server keep working.')];
+  return ['ok', L('سرور خارج آماده است', 'The foreign server is ready'), L('بدون سرور ایران، خانواده مستقیم به همین سرور وصل می‌شود.', 'Without an Iran server, your family connects straight to this one.')];
+}
+function routeLine() {
+  const ir = iran(), out = foreign(), count = data.people.filter(p => sum(p.id).online).length;
+  const stop = (i, a, b, cls = '') => `<div class="stop ${cls}"><span>${icon(i)}</span><strong>${a}</strong><small class="small">${b}</small></div>`;
+  const wire = (cls = '', text = '') => `<div class="wire ${cls}"><span>${text}</span></div>`;
+  let h = stop('phone', L('خانواده', 'Family'), count ? n(count) + L(' نفر وصل', ' online') : L('کسی وصل نیست', 'nobody online'), count ? 'stop--on' : '');
+  if (!ir) return `<div class="route">${h}${wire('wire--on')}${stop('server', L('خارج', 'Foreign'), ltr(out[0].host), 'stop--on')}${wire('wire--on')}${stop('globe', L('اینترنت', 'Internet'), L('آزاد', 'open'), 'stop--on')}</div>`;
+  const t = known(ir) ? ir.tunnel : null, live = ir.online && t;
+  h += wire(live ? 'wire--on' : 'wire--off') + stop('server', L('ایران', 'Iran'), ltr(ir.host), live ? 'stop--on' : 'stop--off');
+  if (live && (t.exit === 'direct' || !t.servers.length)) return `<div class="route">${h}${wire('wire--on')}${stop('globe', L('اینترنت ایران', 'Iranian internet'), L('فیلترشده', 'filtered'))}</div>`;
+  const p = live && t.exit_ip ? best(t) : null, good = live && t.exit_ip;
+  const end = (good && out.find(s => p && s.id === p.server)) || out[0] || { host: t ? t.servers[0].ip : '' };
+  return `<div class="route">${h}${wire(good ? 'wire--on' : 'wire--off', p ? `${method(p.method)}${p.ms ? L('، ', ', ') + ms(p.ms) : ''}` : good ? '' : L('قطع', 'down'))}${stop('server', L('خارج', 'Foreign'), ltr(end.host), good || data.me !== 'iran' ? 'stop--on' : '')}${wire(good ? 'wire--on' : 'wire--off')}${stop('globe', L('اینترنت', 'Internet'), good ? L('آزاد', 'open') : L('قطع', 'down'), good ? 'stop--on' : 'stop--off')}</div>`;
+}
+function gauge(label, pct, extra) {
+  const c = 2 * Math.PI * 42;
+  return `<div class="gauge${pct >= 90 ? ' gauge--full' : pct >= 75 ? ' gauge--high' : ''}"><svg viewBox="0 0 100 100" role="img" aria-label="${label} ${n(pct)}${L('٪', '%')}"><circle class="track" cx="50" cy="50" r="42"/>
+    <circle class="fill" cx="50" cy="50" r="42" transform="rotate(-90 50 50)" stroke-dasharray="${Math.max(0.1, c * pct / 100).toFixed(1)} ${c.toFixed(1)}"/><text x="50" y="50">${n(pct)}${L('٪', '%')}</text></svg>
+    <strong>${label}</strong><span class="small num">${extra}</span></div>`;
+}
+function serverCard(s) {
+  const head = `<div class="head"><h2>${title(s)}</h2>${s.online ? `<span class="small">${ltr(s.host)}</span>` : `<span class="bad">${L('در دسترس نیست', 'Unreachable')}</span>`}</div>`;
+  if (!known(s) || !s.online) return `<section class="card">${head}${away(s)}</section>`;
+  const m = s.machine, count = Object.values(s.usage).filter(u => u.online).length;
+  return `<section class="card">${head}<div class="gauges">${gauge(L('پردازنده', 'CPU'), m.cpu || 0, L('روشن از ', 'up ') + span(m.uptime || 60))}${gauge(L('رم', 'RAM'), m.ram || 0, size(m.ram_total || 0))}${gauge(L('دیسک', 'Disk'), m.disk || 0, size(m.disk_total || 0))}</div>
+    <dl class="facts"><div><dt>${L('دریافت در ثانیه', 'Download')}</dt><dd class="num">${size(m.rx || 0)}${L('', '/s')}</dd></div><div><dt>${L('ارسال در ثانیه', 'Upload')}</dt><dd class="num">${size(m.tx || 0)}${L('', '/s')}</dd></div><div><dt>${L('وصل به این سرور', 'Connected here')}</dt><dd class="num">${n(count)}${L(' نفر', '')}</dd></div></dl></section>`;
+}
+function siteTest() {
+  const s = iran() && known(iran()) && iran().online && iran().test.at ? iran() : data.servers.find(x => x.id === data.me), t = s.test;
+  const head = `<div class="head"><div class="stack"><h2>${L('آیا فیلترینگ رد می‌شود؟', 'Does it get past filtering?')}</h2>${t.at ? `<p class="small">${s.role === 'iran' ? L('از داخل سرور ایران، ', 'From inside the Iran server, ') : L('از سرور خارج، ', 'From the foreign server, ')}${ago(t.at)}</p>` : ''}</div>${testButton()}</div>`;
+  if (!t.at) return `<section class="card">${head}<p class="note">${L('اولین آزمایش یکی دو دقیقه بعد از روشن شدن پنل انجام می‌شود.', 'The first test runs a minute or two after the panel starts.')}</p></section>`;
+  return `<section class="card">${head}<table><thead><tr><th scope="col">${L('سایت', 'Site')}</th><th scope="col">${L('بدون وی‌پی‌ان', 'Without VPN')}</th><th scope="col">${L('با وی‌پی‌ان', 'With VPN')}</th></tr></thead><tbody>${t.sites.map(x => `<tr><th scope="row">${SITE[x.key]()}</th><td>${mark(x.direct, x.direct ? L('باز', 'Open') : L('بسته', 'Blocked'))}</td><td>${mark(x.vpn, x.vpn ? L('باز', 'Open') : L('بسته', 'Blocked'))}</td></tr>`).join('')}</tbody></table></section>`;
 }
 
 // ---------------------------------------------------------------- screens
-function routeMap() {
-  const t = data.tunnel, foreign = data.role === 'foreign';
-  const stop = (a, b) => `<div class="stop"><strong>${a}</strong><span>${b}</span></div>`;
-  const online = data.people.filter(p => p.online).length;
-  const home = stop('خانه', online ? nf.format(online) + ' نفر وصل' : 'کسی وصل نیست');
-  if (foreign) return `<div class="route route--short">${home}<div class="wire"></div>${stop('سرور خارج', `<bdi class="num">${esc(data.host)}</bdi>`)}<div class="wire"></div>${stop('اینترنت', 'مستقیم')}</div>`;
-  const up = t.paths.filter(p => p.ms !== null);
-  const best = up.length ? up.reduce((a, b) => a.ms <= b.ms ? a : b).tag : '';
-  const used = t.mode === 'auto' ? best : t.mode;
-  const many = new Set(t.paths.map(p => p.server)).size > 1;
-  const lanes = t.paths.map(p => {
-    const down = p.ms === null;
-    return `<button type="button" class="lane${down ? ' lane--down' : ''}${p.tag === used ? ' lane--used' : ''}" data-act="use" data-path="${esc(p.tag)}" aria-pressed="${p.tag === used}">
-      <span><bdi>${NAME[p.method] || esc(p.method)}${many ? ' ' + esc(p.server) : ''}</bdi><small class="num">${down ? 'قطع' : nf.format(p.ms) + ' میلی‌ثانیه'}</small></span></button>`;
-  }).join('');
-  if (t.exit === 'direct') return `<div class="route route--short">${home}<div class="wire"></div>${stop('ایران', `<bdi class="num">${esc(data.host)}</bdi>`)}<div class="wire"></div>${stop('اینترنت', 'داخل ایران')}</div>`;
-  return `<div class="route">${home}<div class="wire"></div>${stop('ایران', `<bdi class="num">${esc(data.host)}</bdi>`)}
-    <div class="lanes">${lanes || '<p class="note">در حال سنجیدن مسیرها</p>'}</div>
-    ${stop('خارج', t.servers.map(s => `<bdi class="num">${esc(s.ip)}</bdi>`).join('<br>'))}<div class="wire${t.exit_ip ? '' : ' wire--off'}"></div>${stop('اینترنت', t.exit_ip ? 'وصل' : 'قطع')}</div>`;
-}
-const ICON = {
-  yes: '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 10.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  no: '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>',
-};
-const mark = (ok, yes, no) => `<span class="mark${ok ? '' : ' mark--no'}">${ok ? ICON.yes : ICON.no}${ok ? yes : no}</span>`;
-function siteTest() {
-  const t = data.test;
-  const head = `<div class="head"><h2>آزمایش فیلترینگ</h2><div class="actions"><button class="btn" data-act="self-test"${t.running ? ' disabled' : ''}>${t.running ? 'در حال آزمایش' : 'آزمایش دوباره'}</button></div></div>`;
-  if (!t.at) return `<section>${head}<div class="empty"><p>اولین آزمایش یکی دو دقیقه بعد از روشن شدن پنل انجام می‌شود.</p></div></section>`;
-  return `<section>${head}<p class="note">همین سرور مثل یک گوشی با وی‌پی‌ان وصل شد و این سایت‌ها را باز کرد. آخرین بار ${ago(t.at)}.</p>
-    <table><thead><tr><th scope="col">سایت</th><th scope="col">بدون وی‌پی‌ان</th><th scope="col">با وی‌پی‌ان</th></tr></thead><tbody>
-    ${t.sites.map(s => `<tr><th scope="row">${esc(s.name)}</th><td>${mark(s.direct, 'باز', 'بسته')}</td><td>${mark(s.vpn, 'باز', 'بسته')}</td></tr>`).join('')}</tbody></table></section>`;
-}
-function tested(key) {
-  const r = data.test.protocols.filter(x => x.key === key);
-  return r.length ? `<p class="tested">${r.map(x => mark(x.ms !== null, `${esc(x.title)} وصل شد، <span class="num">${nf.format(x.ms || 0)}</span> میلی‌ثانیه`, `${esc(x.title)} وصل نشد`)).join('')}</p>` : '';
-}
+const TITLES = { overview: () => L('وضعیت', 'Status'), family: () => L('خانواده', 'Family'), tunnel: () => L('تانل', 'Tunnel'), protocols: () => L('پروتکل‌ها', 'Protocols'), settings: () => L('دامنه و رمز', 'Settings') };
 const SCREENS = {
-  route() {
-    const t = data.tunnel, m = data.machine, iran = data.role === 'iran';
-    const total = data.people.reduce((a, p) => a + p.up + p.down, 0);
-    const auto = t.mode === 'auto';
-    const direct = iran && t.exit === 'direct', linked = t.linked && t.linked.length;
-    const title = !iran && t.linked ? (linked ? 'تانل با ایران برقرار است' : 'تانل با ایران برقرار نیست') : direct ? 'تانل خاموش است' : !iran ? 'سرور خارج آماده است' : !t.checked ? 'در حال سنجیدن مسیرها' : t.exit_ip ? 'اینترنت وصل است' : 'اینترنت قطع است';
-    const note = direct ? 'ترافیک مستقیم از اینترنت ایران بیرون می‌رود و فیلترینگ برداشته نمی‌شود.' :
-      !iran && t.linked ? (linked ? `سرور ایران از ${t.linked.map(k => '<bdi>' + NAME[k] + '</bdi>').join(' و ')} وصل است. خانواده مستقیم هم می‌تواند به این سرور وصل شود.` : 'سرور ایران الان وصل نیست. اگر هنوز نصبش نکرده‌ای، توکن را از تنظیمات بردار. اتصال مستقیم به این سرور جدا کار می‌کند.') : !iran ? 'خانواده می‌تواند مستقیم به این سرور وصل شود.' : auto ? 'سریع‌ترین مسیر سالم خودکار انتخاب می‌شود. برای قفل کردن روی یکی، آن را بزن.' : 'مسیر دستی انتخاب شده. اگر قطع شود، خودکار عوض نمی‌شود.';
-    return `<section><div class="head"><h1>${title}</h1>${iran && !direct ? `<div class="actions">${auto ? '' : '<button class="btn btn--primary" data-act="use" data-path="auto">برگشت به خودکار</button>'}<button class="btn" data-act="test">سنجش دوباره</button></div>` : ''}</div>
-      <p class="note">${note}</p>${routeMap()}
-      ${iran && t.servers.length ? `<div class="seg seg--two" role="group" aria-label="خروجی اینترنت"><button type="button" data-act="exit" data-exit="tunnel" aria-selected="${!direct}">از تانل، بدون فیلتر</button><button type="button" data-act="exit" data-exit="direct" aria-selected="${direct}">مستقیم از ایران</button></div>` : ''}
-      ${iran && !t.servers.length ? '<div class="empty"><h2>سرور خارج وصل نیست</h2><p>توکنش را در <a href="#settings">تنظیمات</a> اضافه کن تا سایت‌های فیلترشده باز شوند.</p></div>' : ''}</section>
-      ${siteTest()}
-      <section><h2>وضعیت سرور</h2><dl class="facts">
-        ${iran && !direct ? `<div><dt>آی‌پی خروجی</dt><dd><bdi class="num">${esc(t.exit_ip || 'ندارد')}</bdi></dd></div>` : ''}
-        <div><dt>مصرف همه</dt><dd class="num">${size(total)}</dd></div>
-        ${m.ram === undefined ? '' : `<div><dt>رم پر شده</dt><dd class="num">${nf.format(m.ram)}٪</dd></div><div><dt>دیسک پر شده</dt><dd class="num">${nf.format(m.disk)}٪</dd></div><div><dt>روشن بوده</dt><dd class="num">${m.uptime > 86400 ? nf.format(Math.floor(m.uptime / 86400)) + ' روز' : nf.format(Math.max(1, Math.floor(m.uptime / 3600))) + ' ساعت'}</dd></div>`}
-      </dl></section>`;
+  overview() {
+    const [kind, text, more] = health(), closed = foreign().filter(known).flatMap(s => iran() && s.online ? s.closed : []);
+    return `<section class="card"><div class="stack"><h1 class="${kind === 'bad' ? 'bad' : ''}">${text}</h1>${more ? `<p class="note">${more}</p>` : ''}</div>${routeLine()}</section>
+      ${closed.length ? `<p class="callout callout--warn">${L('این پورت‌های سرور ایران از بیرون بسته‌اند. در فایروال آروان بازشان کن:', 'These ports of the Iran server are closed from outside. Open them in the ArvanCloud firewall:')} ${ltr('TCP ' + closed.join(', '))}</p>` : ''}
+      <div class="pair">${data.servers.map(serverCard).join('')}</div>${siteTest()}`;
   },
   family() {
     const rows = data.people.map(p => {
-      const un = open.has(p.id), del = confirming.has(p.id);
-      const links = !un ? '' : p.groups.map(g => `<h4>${esc(g.title)}</h4><ul class="configs">${g.links.map(l => { const at = p.id + '/' + g.from + '/' + l.key; return `<li class="config"><div class="config-head"><h3><bdi>${NAME[l.key]}</bdi></h3><div class="actions">
-        <button class="btn" data-act="copy" data-text="${esc(l.text)}">${l.key === 'wireguard' ? 'کپی تنظیم' : 'کپی لینک'}</button>
-        <button class="btn btn--quiet" data-act="qr" data-id="${at}" aria-expanded="${qrShown === at}">کد QR</button></div></div>
-        ${qrShown === at ? `<img class="qr" alt="کد QR برای ${NAME[l.key]}" src="api/qr/${at}.svg">` : ''}</li>`; }).join('')}</ul>`).join('');
-      return `<li class="${p.on ? '' : 'off'}"><div class="row person-row"><button class="switch" role="switch" aria-checked="${p.on}" aria-label="اجازهٔ اتصال ${esc(p.name)}" data-act="toggle" data-id="${p.id}"></button>
-        <div class="row-main"><h3><bdi>${esc(p.name)}</bdi></h3><p class="num">${!p.on ? 'خاموش' : p.online ? 'الان وصل است' : ago(p.seen)}، مصرف ${size(p.up + p.down)}</p></div>
-        <div class="actions">${del ? `<span>حذف شود؟</span><button class="btn" data-act="delete" data-id="${p.id}">بله، حذف کن</button><button class="btn btn--quiet" data-act="keep" data-id="${p.id}">نه</button>` :
-        `<button class="btn" data-act="copy" data-text="${esc(p.page)}"${p.on ? '' : ' disabled'}>کپی صفحهٔ شخصی</button><button class="btn btn--quiet" data-act="unfold" data-id="${p.id}" aria-expanded="${un}">لینک‌ها</button><button class="btn btn--quiet" data-act="ask" data-id="${p.id}">حذف</button>`}</div></div>${links}</li>`;
+      const u = sum(p.id), un = open.has(p.id), where = iran() && known(iran()) ? iran() : data.servers.find(s => s.id === data.me);
+      const links = un ? p.groups.map(g => `<div class="group"><h4>${g.from === 'iran' ? L('از سرور ایران', 'Through Iran') : L('مستقیم به خارج', 'Direct')}</h4><ul class="configs">${g.links.map(l => {
+        const at = `${p.id}/${g.from}/${l.key}`;
+        return `<li class="config"><bdi>${NAME[l.key]}</bdi><div class="actions"><button class="btn" data-act="copy" data-text="${esc(l.text)}">${l.key === 'wireguard' ? L('کپی تنظیم', 'Copy config') : L('کپی لینک', 'Copy link')}</button><button class="btn btn--quiet" data-act="qr" data-id="${at}" aria-expanded="${qrShown === at}">${L('کد QR', 'QR code')}</button></div>${qrShown === at ? `<img class="qr" alt="${L('کد QR', 'QR code')}, ${NAME[l.key]}" src="api/qr/${at}.svg">` : ''}</li>`;
+      }).join('')}</ul></div>`).join('') : '';
+      const state = !p.on ? L('خاموش', 'Off') : u.online ? `<span class="ok">${L('وصل', 'Online')}</span>` : u.seen ? ago(u.seen) : L('هنوز وصل نشده', 'Never connected');
+      return `<li class="${p.on ? '' : 'off'}"><div class="row row--wrap"><button class="switch" role="switch" aria-checked="${p.on}" aria-label="${esc(p.name)}" data-act="toggle" data-id="${p.id}"></button>
+        <div class="stack"><h3><bdi>${esc(p.name)}</bdi></h3><p class="small num">${state}${L('، مصرف ', ', used ')}${size(u.total)}</p></div><div class="actions">${confirming.has(p.id) ?
+        `<span>${L('حذف شود؟', 'Delete?')}</span><button class="btn" data-act="delete" data-id="${p.id}">${L('بله، حذف کن', 'Yes, delete')}</button><button class="btn btn--quiet" data-act="keep" data-id="${p.id}">${L('نه', 'No')}</button>` :
+        `<button class="btn" data-act="copy" data-text="${esc(where.pages + p.token)}"${p.on ? '' : ' disabled'}>${L('کپی صفحهٔ شخصی', 'Copy personal page')}</button><button class="btn btn--quiet" data-act="unfold" data-id="${p.id}" aria-expanded="${un}">${L('لینک‌ها', 'Links')}</button><button class="btn btn--quiet" data-act="ask" data-id="${p.id}">${L('حذف', 'Delete')}</button>`}</div></div>${links}</li>`;
     }).join('');
-    return `<section><h1>خانواده</h1><p class="note">برای هر نفر یک صفحهٔ شخصی ساخته می‌شود که راهنمای نصب و لینک‌ها داخلش است. فقط همان را برایش بفرست.${data.people.some(p => p.synced) ? ' نام‌هایی که از سرور ایران آمده‌اند را از همان پنل تغییر بده.' : ''}</p>
-      <form class="form" data-form="people/add"><div class="field"><label for="name">نام</label><input id="name" name="name" maxlength="40" required placeholder="مثلاً مامان"></div><button class="btn btn--primary">اضافه کردن</button><p class="error" role="alert" hidden></p></form></section>
-      ${rows ? `<ul class="rows">${rows}</ul>` : '<div class="empty"><h2>هنوز کسی نیست</h2><p>نام اولین نفر را بالا بنویس.</p></div>'}`;
+    return `<section class="card"><p class="note">${L('برای هر نفر فقط صفحهٔ شخصی‌اش را بفرست. راهنمای نصب و همهٔ لینک‌ها داخلش است و با هر تغییر به‌روز می‌شود.', 'Send each person only their personal page. It holds the setup guide and every link, and follows your changes.')}</p>
+      <form class="form" data-form="people/add"><div class="field"><label for="name">${L('نام', 'Name')}</label><input id="name" name="name" maxlength="40" required placeholder="${L('مامان', 'Mum')}"></div><button class="btn btn--primary">${L('اضافه کردن', 'Add')}</button>${error}</form></section>
+      <section class="card">${rows ? `<ul class="rows">${rows}</ul>` : `<p class="note">${L('هنوز کسی نیست. نام اولین نفر را بالا بنویس.', 'Nobody yet. Write the first name above.')}</p>`}</section>`;
+  },
+  tunnel() {
+    const ir = iran(), me = data.servers.find(s => s.id === data.me);
+    const tokenCard = me.role === 'foreign' ? `<section class="card"><div class="stack"><h2>${ir ? L('توکن سرور خارج', 'Foreign server token') : L('وصل کردن سرور ایران', 'Connect an Iran server')}</h2><p class="note">${L('هنگام نصب روی سرور ایران، این توکن را وارد کن. بقیهٔ تنظیم‌ها خودکار است. توکن مثل رمز است، برای کسی نفرست.', 'Paste this token when installing on the Iran server. The rest is automatic. The token is a secret, share it with nobody.')}</p></div>
+      ${token ? `<code class="code">${esc(token)}</code><div class="actions"><button class="btn btn--primary" data-act="copy" data-text="${esc(token)}">${L('کپی توکن', 'Copy token')}</button></div>` : `<div class="actions"><button class="btn${ir ? '' : ' btn--primary'}" data-act="token">${L('نمایش توکن', 'Show token')}</button></div>`}</section>` : '';
+    if (!ir) return tokenCard;
+    if (!known(ir) || !ir.online) return `<section class="card"><h2>${L('سرور ایران', 'Iran server')}</h2>${away(ir)}<p class="note">${L('پنلش را از آی‌پی خودش باز کن. اگر سرور ایران را کنار گذاشته‌ای، از اینجا برش دار.', 'Open its own panel by its IP. If you no longer use the Iran server, remove it here.')}</p>
+      <div class="actions">${me.role === 'foreign' ? (confirming.has('iran') ? `<button class="btn" data-act="forget">${L('بله، بردار', 'Yes, remove')}</button><button class="btn btn--quiet" data-act="keep" data-id="iran">${L('نه', 'No')}</button>` : `<button class="btn" data-act="ask" data-id="iran">${L('برداشتن سرور ایران', 'Remove the Iran server')}</button>`) : ''}</div></section>${tokenCard}`;
+    const t = ir.tunnel, off = t.exit === 'direct', used = best(t), many = t.servers.length > 1;
+    const row = (tag, a, b, c, on) => `<button type="button" class="path" data-act="use" data-path="${esc(tag)}" aria-pressed="${on}"><span class="stack"><strong>${a}</strong><span class="small">${b}</span></span><span>${c}</span></button>`;
+    return `<section class="card"><div class="stack"><h2>${L('خروجی سرور ایران', 'How the Iran server reaches the internet')}</h2><p class="note">${off ? L('الان از اینترنت ایران بیرون می‌رود و فیلترینگ رد نمی‌شود.', 'It now uses Iranian internet, so filtering stays.') : L('ترافیک از سرور خارج بیرون می‌رود. سایت‌های ایرانی مستقیم باز می‌شوند.', 'Traffic leaves through the foreign server. Iranian sites open directly.')}</p></div>
+        <div class="seg" role="group"><button type="button" data-act="exit" data-exit="tunnel" aria-pressed="${!off}">${L('تانل', 'Tunnel')}</button><button type="button" data-act="exit" data-exit="direct" aria-pressed="${off}">${L('مستقیم', 'Direct')}</button></div></section>
+      ${t.servers.length && !off ? `<section class="card"><div class="head"><div class="stack"><h2>${L('مسیرهای تانل', 'Tunnel paths')}</h2><p class="note">${t.mode === 'auto' ? L('سریع‌ترین مسیر سالم خودکار انتخاب می‌شود.', 'The fastest healthy path is chosen automatically.') : L('روی یک مسیر قفل شده و اگر قطع شود عوض نمی‌شود.', 'Locked to one path. It will not change if that path fails.')}</p></div>${testButton()}</div>
+        <div class="paths">${row('auto', L('خودکار', 'Automatic'), used && t.mode === 'auto' ? L('الان روی ', 'Now on ') + method(used.method) : L('پیشنهاد ما', 'Recommended'), '', t.mode === 'auto')}${t.paths.map(p => row(p.tag, method(p.method) + (many ? ` <bdi>${esc(p.server)}</bdi>` : ''), (PATH[p.method] || (() => ''))(), p.ms === null ? `<span class="bad">${L('قطع', 'Down')}</span>` : ms(p.ms), t.mode === p.tag)).join('')}</div></section>` : ''}
+      <section class="card"><div class="stack"><h2>${L('سرورهای خارج', 'Foreign servers')}</h2><p class="note">${L('اگر آی‌پی یکی بسته شد، سرور دوم را با توکنش اضافه کن تا اتصال خودکار به آن برود.', 'If one IP gets blocked, add a second server by its token and traffic moves to it.')}</p></div>
+        ${t.servers.length ? `<ul class="rows">${t.servers.map(s => `<li><div class="row row--wrap"><div class="stack"><h3><bdi>${esc(s.name)}</bdi></h3><p class="small">${ltr(s.ip)}</p></div><div class="actions">${confirming.has('s:' + s.name) ? `<span>${L('برداشته شود؟', 'Remove?')}</span><button class="btn" data-act="server-remove" data-name="${esc(s.name)}">${L('بله', 'Yes')}</button><button class="btn btn--quiet" data-act="keep" data-id="s:${esc(s.name)}">${L('نه', 'No')}</button>` : `<button class="btn btn--quiet" data-act="ask" data-id="s:${esc(s.name)}">${L('برداشتن', 'Remove')}</button>`}</div></div></li>`).join('')}</ul>` : ''}
+        <form class="form" data-form="tunnel/add" data-server="iran"><div class="field"><label for="token">${L('توکن سرور خارج', 'Foreign server token')}</label><input id="token" name="token" dir="ltr" required placeholder="AT1..." autocomplete="off"></div><button class="btn btn--primary">${L('اضافه کردن', 'Add')}</button>${error}</form></section>${tokenCard}`;
   },
   protocols() {
-    return `<section><h1>پروتکل‌ها</h1><p class="note">همه را روشن بگذار تا اگر یکی بسته شد، راه دیگری باشد. پورت هر کدام باید در فایروال سرور باز باشد.</p>
-      <div class="actions"><button class="btn" data-act="self-test"${data.test.running ? ' disabled' : ''}>${data.test.running ? 'در حال آزمایش' : 'آزمایش همه'}</button></div></section>
-      <ul class="rows">${data.protocols.map(p => `<li class="${p.ready ? '' : 'off'}"><div class="row"><button class="switch" role="switch" aria-checked="${p.on}" aria-label="${NAME[p.key]}" data-act="protocol" data-key="${p.key}"></button>
-        <div class="row-main"><h3><bdi>${NAME[p.key]}</bdi></h3><p>${p.on && !p.ready && p.key === 'ws' ? 'اول در بخش دامنه یک دامنه وصل کن.' : ABOUT[p.key]}</p>${p.ready ? tested(p.key) : ''}</div>
-        <bdi class="num" dir="ltr">${p.net.toUpperCase().replace('+', ' + ')} ${p.port}</bdi></div></li>`).join('')}</ul>`;
-  },
-  domain() {
-    const d = data.domain, iran = data.role === 'iran';
-    const cert = !d ? '' : data.cert ? 'گواهی معتبر فعال است.' : 'گواهی هنوز گرفته نشده. پورت ۸۰ را در فایروال باز بگذار و چند دقیقه صبر کن.';
-    const sites = data.sites.map(s => `<li><div class="row"><div class="row-main"><h3><a href="https://${esc(s.domain)}" target="_blank" rel="noreferrer"><bdi>${esc(s.domain)}</bdi></a></h3><p>وصل به پورت <bdi class="num">${s.port}</bdi> روی همین سرور</p></div><button class="btn btn--quiet" data-act="site-delete" data-domain="${esc(s.domain)}">برداشتن</button></div></li>`).join('');
-    return `<section><h1>دامنهٔ پنل</h1><p class="note">یک رکورد <bdi>A</bdi> با مقدار <bdi class="num">${esc(data.host)}</bdi> بساز، بعد نام دامنه را اینجا بنویس. گواهی <bdi>HTTPS</bdi> خودکار گرفته و تمدید می‌شود.</p>
-      <form class="form" data-form="domain"><div class="field"><label for="domain">دامنه</label><input id="domain" name="domain" dir="ltr" placeholder="vpn.example.com" value="${esc(d)}"></div><button class="btn btn--primary">${d ? 'تغییر' : 'وصل کردن'}</button><p class="error" role="alert" hidden></p></form>
-      ${d ? `<p>${cert}</p>` : ''}</section>
-      ${iran ? `<section><h2>سایت‌ها روی همین سرور</h2><p class="note">سایتت را با داکر روی یک پورت داخلی بالا بیاور و دامنه‌اش را اینجا به همان پورت وصل کن.</p>
-      <form class="form" data-form="sites/add"><div class="field"><label for="sd">دامنهٔ سایت</label><input id="sd" name="domain" dir="ltr" required placeholder="example.com"></div><div class="field"><label for="sp">پورت داخلی</label><input id="sp" name="port" dir="ltr" inputmode="numeric" required placeholder="3001"></div><button class="btn btn--primary">اضافه کردن</button><p class="error" role="alert" hidden></p></form>
-      ${sites ? `<ul class="rows">${sites}</ul>` : '<div class="empty"><h3>هنوز سایتی نیست</h3><p>دو سایت نمونه در پوشهٔ <bdi>sites</bdi> ریپو آماده است.</p></div>'}</section>` : ''}`;
+    const on = data.servers.filter(s => known(s) && s.online);
+    const result = (s, k) => {
+      const r = s.test.protocols.find(x => x.key === k && x.from === s.id);
+      return !s.protocols[k].ready ? '' : !r ? `<span class="small">${L('آزمایش نشده', 'Not tested')}</span>` : r.ms === null ? mark(false, L('وصل نشد', 'Failed')) : mark(true, ms(r.ms));
+    };
+    const cf = foreign().find(s => known(s) && s.online && s.cdn), ir = iran() && known(iran()) && iran().online ? iran() : null;
+    return `<section class="card"><div class="head"><p class="note">${L('همه را روشن بگذار تا اگر یکی بسته شد، راه دیگری باشد. آزمایش یعنی سرور مثل یک گوشی با همان پروتکل وصل می‌شود.', 'Keep them all on, so there is another way if one gets blocked. The test connects with each protocol like a phone would.')}</p>${testButton()}</div>
+      <table class="matrix"><thead><tr><th scope="col">${L('پروتکل', 'Protocol')}</th><th scope="col">${L('پورت', 'Port')}</th>${on.map(s => `<th scope="col">${title(s)}</th>`).join('')}</tr></thead><tbody>${Object.entries(data.ports).map(([k, p]) => `<tr><th scope="row"><div class="stack"><bdi>${NAME[k]}</bdi><span class="small">${ABOUT[k]()}</span></div></th><td data-label="${L('پورت', 'Port')}">${ltr(p.net.toUpperCase() + ' ' + p.port)}</td>${on.map(s => `<td data-label="${s.role === 'iran' ? L('ایران', 'Iran') : L('خارج', 'Foreign')}"><div class="cell"><button class="switch" role="switch" aria-checked="${s.protocols[k].on && (k !== 'ws' || s.protocols[k].ready)}" aria-label="${NAME[k]}" data-act="protocol" data-server="${esc(s.id)}" data-key="${k}"${k === 'ws' && !s.domain ? ' disabled' : ''}></button>${k === 'ws' && !s.domain ? `<a href="#settings">${L('دامنه لازم دارد', 'Needs a domain')}</a>` : result(s, k)}</div></td>`).join('')}</tr>`).join('')}</tbody></table></section>
+      <section class="card"><div class="stack"><h2>${L('سایت استتار Reality', 'Reality disguise site')}</h2><p class="note">${L('اگر Reality بسته شد، یک سایت معروف دیگر بنویس که در ایران باز است. قبل از ذخیره امتحان می‌شود و لینک‌ها عوض می‌شوند.', 'If Reality gets blocked, enter another well-known site that opens in Iran. It is checked before saving, and links change.')}</p></div>
+        ${on.map(s => `<form class="form" data-form="sni" data-server="${esc(s.id)}"><div class="field"><label for="sni-${esc(s.id)}">${title(s)}</label><input id="sni-${esc(s.id)}" name="sni" dir="ltr" required value="${esc(s.sni)}"></div><button class="btn">${L('ذخیره', 'Save')}</button>${error}</form>`).join('')}</section>
+      ${cf ? `<section class="card"><div class="stack"><h2>${L('آی‌پی تمیز کلودفلر', 'Clean Cloudflare IP')}</h2><p class="note">${L('لینک WebSocket سرور خارج از این آدرس وصل می‌شود. جستجو از داخل سرور ایران انجام می‌شود.', 'The WebSocket link of the foreign server connects through this address. The search runs inside the Iran server.')}</p></div>
+        <form class="form" data-form="clean" data-server="${esc(cf.id)}"><div class="field"><label for="clean">${L('آی‌پی', 'IP')}</label><input id="clean" name="clean" dir="ltr" placeholder="104.16.0.1" value="${esc(cf.clean)}"></div><button class="btn btn--primary">${L('ذخیره', 'Save')}</button>${ir ? `<button type="button" class="btn" data-act="scan"${scanning ? ' disabled' : ''}>${scanning ? L('در حال جستجو', 'Searching') : L('پیدا کردن سریع‌ترین‌ها', 'Find the fastest')}</button>` : ''}${error}</form>
+        ${ir && ir.scan.at ? (ir.scan.ips.length ? `<ul class="configs">${ir.scan.ips.map(x => `<li class="config">${ltr(x.ip)}<div class="actions">${ms(x.ms)}<button class="btn" data-act="clean" data-server="${esc(cf.id)}" data-ip="${esc(x.ip)}">${L('استفاده', 'Use')}</button></div></li>`).join('')}</ul>` : `<p class="note">${L('هیچ آدرسی جواب نداد. بعداً دوباره بزن.', 'No address answered. Try again later.')}</p>`) : ''}</section>` : ''}`;
   },
   settings() {
-    const iran = data.role === 'iran';
-    const link = iran ? `<section><h1>سرور خارج تازه</h1><p class="note">توکنی را که نصب سرور خارج داده اینجا بگذار. اگر سرور فعلی مسدود شود، اتصال خودکار به سرور دیگر می‌رود.</p>
-      <form class="form" data-form="tunnel/add"><div class="field"><label for="token">توکن</label><input id="token" name="token" dir="ltr" required placeholder="AT1..." autocomplete="off"></div><button class="btn btn--primary">اضافه کردن</button><p class="error" role="alert" hidden></p></form>
-      ${data.tunnel.servers.length ? `<ul class="rows">${data.tunnel.servers.map(s => `<li><div class="row"><div class="row-main"><h3><bdi>${esc(s.name)}</bdi></h3><p><bdi class="num">${esc(s.ip)}</bdi></p></div>${confirming.has('s:' + s.name) ? `<span>برداشته شود؟</span><button class="btn" data-act="server-remove" data-name="${esc(s.name)}">بله</button><button class="btn btn--quiet" data-act="keep" data-id="s:${esc(s.name)}">نه</button>` : `<button class="btn btn--quiet" data-act="ask" data-id="s:${esc(s.name)}">برداشتن</button>`}</div></li>`).join('')}</ul>` : ''}</section>` :
-      `<section><h1>وصل کردن سرور ایران</h1><p class="note">این توکن را هنگام نصب روی سرور ایران وارد کن. مثل رمز نگهش دار.</p>
-      ${token ? `<code class="code">${esc(token)}</code><div class="actions"><button class="btn btn--primary" data-act="copy" data-text="${esc(token)}">کپی توکن</button></div>` : '<div class="actions"><button class="btn btn--primary" data-act="token">نمایش توکن</button></div>'}</section>
-      <section><h2>آی‌پی سرور ایران</h2><p class="note">برای مسیر معکوس لازم است. بعد از تغییر، توکن تازه را به سرور ایران بده.</p>
-      <form class="form" data-form="tunnel/iran-ip"><div class="field"><label for="ip">آی‌پی</label><input id="ip" name="ip" dir="ltr" required placeholder="1.2.3.4"></div><button class="btn">ذخیره</button><p class="error" role="alert" hidden></p></form></section>`;
-    return `${link}<section><h2>رمز پنل</h2><form class="form" data-form="password"><div class="field"><label for="old">رمز فعلی</label><input id="old" name="old" type="password" dir="ltr" autocomplete="current-password" required></div><div class="field"><label for="new">رمز تازه، دست‌کم ۱۰ نویسه</label><input id="new" name="new" type="password" dir="ltr" autocomplete="new-password" minlength="10" required></div><button class="btn">تغییر رمز</button><p class="error" role="alert" hidden></p></form></section>
-      <section><div class="actions"><button class="btn" data-act="logout">خروج از پنل</button></div></section>`;
+    const card = s => {
+      const ir = s.role === 'iran', head = `<div class="head"><h2>${title(s)}</h2>${s.id === data.me ? `<span class="small">${L('همین پنل', 'this panel')}</span>` : ''}</div>`;
+      if (!known(s) || !s.online) return `<section class="card">${head}${away(s)}</section>`;
+      const sites = s.sites.map(x => `<li><div class="row"><div class="stack"><h3><a href="https://${esc(x.domain)}" target="_blank" rel="noreferrer"><bdi>${esc(x.domain)}</bdi></a></h3><p class="small">${L('پورت ', 'Port ')}${ltr(x.port)}</p></div><button class="btn btn--quiet" data-act="site-delete" data-server="${esc(s.id)}" data-domain="${esc(x.domain)}">${L('برداشتن', 'Remove')}</button></div></li>`).join('');
+      return `<section class="card">${head}<div class="stack"><span class="small">${L('آدرس پنل', 'Panel address')}</span><div class="actions">${ltr(new URL(s.panel).host)}<button class="btn" data-act="copy" data-text="${esc(s.panel)}">${L('کپی', 'Copy')}</button></div></div>
+        <form class="form" data-form="domain" data-server="${esc(s.id)}"><div class="field"><label for="d-${esc(s.id)}">${L('دامنه', 'Domain')}</label><input id="d-${esc(s.id)}" name="domain" dir="ltr" placeholder="vpn.example.com" value="${esc(s.domain)}"></div><button class="btn">${s.domain ? L('تغییر', 'Change') : L('وصل کردن', 'Connect')}</button>${error}</form>
+        <p class="note">${!s.domain ? L('یک رکورد A با مقدار ', 'Create an A record with ') + ltr(s.host) + L(' بساز. گواهی SSL خودکار گرفته و تمدید می‌شود.', '. The SSL certificate is issued and renewed automatically.') : s.cert ? `<span class="ok">${L('گواهی SSL فعال است', 'The SSL certificate is active')}</span>${s.cdn ? L('، پشت کلودفلر', ', behind Cloudflare') : ''}` : L('گواهی SSL هنوز گرفته نشده. پورت ۸۰ را باز بگذار و چند دقیقه صبر کن.', 'No SSL certificate yet. Keep port 80 open and wait a few minutes.')}</p>
+        ${ir ? `<h3>${L('سایت‌های روی این سرور', 'Sites on this server')}</h3><p class="note">${L('سایت را با داکر روی یک پورت داخلی بالا بیاور و دامنه‌اش را اینجا وصل کن.', 'Run the site with Docker on a local port and connect its domain here.')}</p>${sites ? `<ul class="rows">${sites}</ul>` : ''}
+        <form class="form" data-form="sites/add" data-server="iran"><div class="field"><label for="sd">${L('دامنهٔ سایت', 'Site domain')}</label><input id="sd" name="domain" dir="ltr" required placeholder="example.com"></div><div class="field"><label for="sp">${L('پورت داخلی', 'Local port')}</label><input id="sp" name="port" dir="ltr" inputmode="numeric" required placeholder="3001"></div><button class="btn">${L('اضافه کردن', 'Add')}</button>${error}</form>` : ''}</section>`;
+    };
+    return `<div class="pair">${data.servers.map(card).join('')}</div>
+      <section class="card"><div class="stack"><h2>${L('ورود به پنل', 'Panel login')}</h2><p class="note">${L('برای هر دو سرور یکی است.', 'The same on both servers.')}</p></div><form class="form" data-form="password"><div class="field"><label for="u">${L('نام کاربری', 'Username')}</label><input id="u" name="user" dir="ltr" autocomplete="username" value="${esc(data.user)}" required></div><div class="field"><label for="old">${L('رمز فعلی', 'Current password')}</label><input id="old" name="old" type="password" dir="ltr" autocomplete="current-password" required></div><div class="field"><label for="new">${L('رمز تازه، دست‌کم ۱۰ نویسه', 'New password, 10 or more characters')}</label><input id="new" name="new" type="password" dir="ltr" autocomplete="new-password" minlength="10" required></div><button class="btn">${L('ذخیره', 'Save')}</button>${error}</form></section>`;
   },
 };
 function draw() {
-  const key = SCREENS[location.hash.slice(1)] ? location.hash.slice(1) : 'route';
-  document.querySelectorAll('nav a').forEach(a => a.hash === '#' + key ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  const key = SCREENS[location.hash.slice(1)] ? location.hash.slice(1) : 'overview';
+  $('#side').innerHTML = `${brand}<nav class="nav" aria-label="${L('بخش‌ها', 'Sections')}">${Object.keys(SCREENS).map(k => `<a href="#${k}"${k === key ? ' aria-current="page"' : ''}>${icon(k)}${TITLES[k]()}</a>`).join('')}</nav><div class="tools">${tools()}<button type="button" data-tool="logout">${icon('out')}<span>${L('خروج', 'Sign out')}</span></button></div>`;
+  document.title = TITLES[key]() + ' | Alirewa VPN';
   if (failed) {
-    view.innerHTML = `<div class="empty"><h1>پنل به سرور نرسید</h1><p>${esc(failed)}</p><div class="actions"><button class="btn btn--primary" data-act="retry">دوباره</button></div></div>`;
+    view.innerHTML = `<section class="card"><h1>${L('پنل به سرور نرسید', 'The panel cannot reach the server')}</h1><p class="note">${esc(failed[lang])}</p><div class="actions"><button class="btn btn--primary" data-act="retry">${L('دوباره', 'Try again')}</button></div></section>`;
     return;
   }
-  view.innerHTML = data ? SCREENS[key]() : '<div class="skeleton" aria-label="در حال گرفتن اطلاعات"></div>';
+  view.innerHTML = data ? (key === 'overview' ? '' : `<h1>${TITLES[key]()}</h1>`) + SCREENS[key]() : '<div class="skeleton"></div>';
 }
 
 // ---------------------------------------------------------------- actions
@@ -192,66 +264,85 @@ async function act(path, body, button, done) {
   try {
     data = await call(path, body);
     if (done) say(done);
+    document.activeElement.blur();
     draw();
     return true;
   } catch (e) {
     if (button) button.disabled = false;
     if (e.message) {
       const slot = button && button.form && button.form.querySelector('.error');
-      if (slot) { slot.textContent = e.message; slot.hidden = false; } else say(e.message);
+      if (slot) { slot.textContent = e.text[lang]; slot.hidden = false; } else say(e.text[lang]);
     }
     return false;
   } finally {
     busy = false;
   }
 }
+async function testAll() {
+  testing = true;
+  draw();
+  const live = data.servers.filter(s => s.online);
+  const r = await Promise.allSettled(live.map(s => call('test', { server: s.id })));
+  testing = false;
+  const bad = r.find(x => x.status === 'rejected');
+  say(bad ? bad.reason.text[lang] : L('آزمایش تمام شد', 'Test finished'));
+  refresh();
+}
 view.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
-  const d = b.dataset;
+  const d = b.dataset, done = L('انجام شد', 'Done');
   switch (d.act) {
     case 'copy': return copyText(d.text);
     case 'retry': return refresh();
-    case 'use': return act('tunnel/use', { path: d.path }, b, d.path === 'auto' ? 'حالت خودکار روشن شد' : 'مسیر قفل شد');
-    case 'test': b.textContent = 'در حال سنجش'; return (await act('tunnel/test', {}, b)) || draw();
-    case 'self-test': b.textContent = 'در حال آزمایش'; return (await act('test', {}, b, 'آزمایش تمام شد')) || draw();
-    case 'exit': return act('tunnel/exit', { exit: d.exit }, b, d.exit === 'tunnel' ? 'تانل روشن شد' : 'مستقیم شد');
-    case 'server-remove': return act('tunnel/remove', { name: d.name }, b, 'برداشته شد');
+    case 'test': return testAll();
+    case 'use': return act('tunnel/use', { server: 'iran', path: d.path }, b, done);
+    case 'exit': return act('tunnel/exit', { server: 'iran', exit: d.exit }, b, done);
+    case 'server-remove': return act('tunnel/remove', { server: 'iran', name: d.name }, b, done);
+    case 'forget': return act('tunnel/forget', {}, b, done);
     case 'toggle': return act('people/toggle', { id: d.id }, b);
     case 'unfold': open.has(d.id) ? open.delete(d.id) : open.add(d.id); return draw();
     case 'qr': qrShown = qrShown === d.id ? '' : d.id; return draw();
     case 'ask': confirming.add(d.id); return draw();
     case 'keep': confirming.delete(d.id); return draw();
-    case 'delete': return act('people/delete', { id: d.id }, b, 'حذف شد');
-    case 'protocol': return act('protocol', { key: d.key }, b);
-    case 'site-delete': return act('sites/delete', { domain: d.domain }, b, 'برداشته شد');
+    case 'delete': return act('people/delete', { id: d.id }, b, done);
+    case 'protocol': return act('protocol', { server: d.server, key: d.key }, b);
+    case 'clean': return act('clean', { server: d.server, clean: d.ip }, b, done);
+    case 'scan':
+      scanning = true; draw();
+      await act('scan', { server: 'iran' }, null);
+      scanning = false; return draw();
+    case 'site-delete': return act('sites/delete', { server: d.server, domain: d.domain }, b, done);
     case 'token':
-      try { token = (await call('token')).token; draw(); } catch (err) { if (err.message) say(err.message); }
-      return;
-    case 'logout': await call('logout', {}).catch(() => {}); return login();
+      try { token = (await call('token')).token; draw(); } catch (err) { if (err.message) say(err.text[lang]); }
   }
 });
-view.addEventListener('submit', e => {
+document.addEventListener('submit', async e => {
   e.preventDefault();
-  const f = e.target;
-  if (!f.dataset.form) return;
-  token = '';
-  act(f.dataset.form, Object.fromEntries(new FormData(f)), f.querySelector('button'), 'انجام شد');
-});
-$('#login-form').addEventListener('submit', async e => {
-  e.preventDefault();
-  const err = $('#login .error');
-  err.hidden = true;
-  try {
-    await call('login', { password: $('#pw').value });
-    $('#pw').value = '';
-    refresh();
-  } catch (x) {
-    err.textContent = x.message;
-    err.hidden = false;
+  const f = e.target, body = Object.fromEntries(new FormData(f));
+  if (f.id === 'login-form') {
+    const err = f.querySelector('.error');
+    err.hidden = true;
+    try { await call('login', body); refresh(); } catch (x) { err.textContent = x.text[lang]; err.hidden = false; }
+    return;
   }
+  if (f.dataset.server) body.server = f.dataset.server;
+  act(f.dataset.form, body, f.querySelector('button'), L('انجام شد', 'Done'));
 });
-addEventListener('hashchange', () => { draw(); view.focus(); });
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-tool]');
+  if (!b) return;
+  const root = document.documentElement;
+  if (b.dataset.tool === 'logout') { await call('logout', {}).catch(() => {}); return login(); }
+  if (b.dataset.tool === 'theme') root.dataset.theme = localStorage.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  else {
+    lang = localStorage.lang = lang === 'fa' ? 'en' : 'fa';
+    root.lang = lang;
+    root.dir = L('rtl', 'ltr');
+  }
+  $('#login').hidden ? draw() : login();
+});
+addEventListener('hashchange', () => { token = ''; draw(); scrollTo(0, 0); view.focus(); });
 draw();
 refresh();
-setInterval(() => { if (data && !document.hidden) refresh(); }, 15000);
+setInterval(() => { if (data && !document.hidden && !testing && !scanning) refresh(); }, 5000);

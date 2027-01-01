@@ -4,37 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>پنل Alirewa VPN</title>
+<title>Alirewa VPN</title>
+<script src="/assets/theme.js"></script>
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
-<noscript><p class="container">این پنل برای کار کردن به جاوااسکریپت نیاز دارد.</p></noscript>
-
-<main id="login" class="login" hidden>
-  <form id="login-form" class="login-card">
-    <h1>ورود به پنل</h1>
-    <label for="pw">رمز عبور</label>
-    <input id="pw" type="password" autocomplete="current-password" dir="ltr" required>
-    <p class="error" role="alert" hidden></p>
-    <button class="btn btn--primary" type="submit">ورود</button>
-    <p class="hint">رمز را فراموش کردی؟ روی سرور بزن: <bdi><code>alirewa-tunnel password</code></bdi></p>
-  </form>
-</main>
-
-<div id="app" hidden>
-  <header class="bar">
-    <div class="container bar-in">
-      <p class="brand"><bdi>Alirewa VPN</bdi></p>
-      <nav aria-label="بخش‌ها">
-        <a href="#route">مسیر</a>
-        <a href="#family">خانواده</a>
-        <a href="#protocols">پروتکل‌ها</a>
-        <a href="#domain">دامنه</a>
-        <a href="#settings">تنظیمات</a>
-      </nav>
-    </div>
-  </header>
-  <main class="container" id="view" tabindex="-1"></main>
+<noscript>این پنل به جاوااسکریپت نیاز دارد. This panel needs JavaScript.</noscript>
+<main id="login" class="login" hidden></main>
+<div id="app" class="app" hidden>
+  <aside id="side" class="side"></aside>
+  <main id="view" class="view" tabindex="-1"></main>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/assets/app.js"></script>

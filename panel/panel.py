@@ -28,7 +28,7 @@ APP = os.environ.get("ALIREWA_APP", "/opt/alirewa-tunnel")
 ETC = os.environ.get("ALIREWA_ETC", "/etc/alirewa-tunnel")
 WEB = os.path.dirname(os.path.abspath(__file__))
 STATE = ETC + "/panel.json"
-CLI = "/usr/local/bin/alirewa-tunnel"
+CLI = "/usr/local/bin/Alirewa"
 CADDYFILE = "/etc/caddy/Caddyfile"
 SOCKS, PANEL, WS, API = 2080, 2095, 2094, 2093  # loopback only
 SS_METHOD = "2022-blake3-aes-128-gcm"
@@ -41,17 +41,32 @@ PROTOCOLS = {"reality": (2053, "tcp"), "ws": (2096, "tcp"), "hysteria": (2055, "
              "wireguard": (51820, "udp"), "shadowsocks": (2054, "tcp+udp")}
 DOMAIN_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$")
 
+USER_RE = re.compile(r"[A-Za-z0-9_.-]{3,32}")
+
 lock = threading.RLock()
 state = {}
-live = {"paths": [], "exit_ip": "", "checked": 0, "cert": None, "linked": None, "remote": {},
+live = {"paths": [], "exit_ip": "", "checked": 0, "cert": None, "linked": None, "closed": [],
+        "scan": {"at": 0, "ips": []},
         "test": {"at": 0, "running": False, "protocols": [], "sites": []}}
-TEST_SITES = [("یوتیوب", "https://www.youtube.com/generate_204"), ("تلگرام", "https://web.telegram.org/"),
-              ("اینستاگرام", "https://www.instagram.com/"), ("ایکس", "https://x.com/")]
-SYNC_URL = "http://panel.alirewa.internal:2095/sync"  # only resolvable inside the tunnel
+TEST_SITES = [("youtube", "https://www.youtube.com/generate_204"), ("telegram", "https://web.telegram.org/"),
+              ("instagram", "https://www.instagram.com/"), ("x", "https://x.com/")]
+PEER_URL = "http://panel.alirewa.internal:2095/"  # only resolvable inside the tunnel
+# Cloudflare's published IPv4 ranges: a domain that points here is behind its CDN.
+CLOUDFLARE = [ipaddress.ip_network(n) for n in (
+    "173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 "
+    "190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 "
+    "104.24.0.0/14 172.64.0.0/13 131.0.72.0/22").split()]
+ARVAN = [ipaddress.ip_network(n) for n in (  # www.arvancloud.ir/fa/ips.txt
+    "185.143.232.0/22 188.229.116.16/30 94.101.182.0/27 2.144.3.128/28 37.32.16.0/27 37.32.17.0/27 "
+    "37.32.18.0/27 37.32.19.0/27 185.215.232.0/22 178.131.120.48/28 94.101.183.0/28 78.157.36.112/28 "
+    "95.38.61.80/28 193.24.119.0/29").split()]
 
 
 class Fail(Exception):
-    """A message for the person using the panel."""
+    """A message for the person using the panel, in both languages."""
+    def __init__(self, fa, en=""):
+        super().__init__(en or fa)
+        self.text = {"fa": fa, "en": en or fa}
 
 
 def run(cmd, stdin=None, timeout=60):
@@ -96,13 +111,17 @@ def xray_keys(kind):  # kind: x25519 | wg ; returns private, public
     code, out, err = run([APP + "/xray", kind])
     vals = [line.split(":", 1)[1].strip() for line in out.splitlines() if ":" in line]
     if code or len(vals) < 2:
-        raise Fail("ساخت کلید انجام نشد.")
+        raise Fail("ساخت کلید انجام نشد.", "Could not create keys.")
     return vals[0], vals[1]
 
 
-def find_sni():
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def find_sni(names=()):
     """A site this server can reach that speaks TLS 1.3 and HTTP/2."""
-    for name in SNI[state["role"]]:
+    for name in names or SNI[state["role"]]:
         try:
             ctx = ssl.create_default_context()
             ctx.minimum_version = ssl.TLSVersion.TLSv1_3
@@ -121,7 +140,10 @@ def init(role, host, sni=""):
     password = secrets.token_urlsafe(9)
     state.clear()
     state.update(role=role, host=host, port=2096, base=secrets.token_urlsafe(9),
-                 password=hash_password(password), domain="", sites=[], people=[], testers=[],
+                 password={**hash_password(password), "user": "admin",
+                                                  # a linked Iran server takes over the login of the foreign one
+                                                  "at": 0 if role == "iran" and tunnel_servers() else now_ms()}, domain="", cdn=False, clean="",
+                 sites=[], people=[], testers=[], gone={}, remotes={},
                  exit="tunnel" if role == "iran" and tunnel_servers() else "direct")
     rp, rk = xray_keys("x25519")
     wp, wk = xray_keys("wg")
@@ -135,7 +157,8 @@ def init(role, host, sni=""):
     if not state["keys"]["sni"]:
         state["protocols"]["reality"] = False
     state["testers"].append({**new_person("tester", 2), "id": "tester-" + role})
-    add_person("خودم", apply=False)
+    if state["exit"] == "direct":  # with a tunnel, the family list comes from the foreign server
+        add_person("خودم", apply=False)
     save()
     return password
 
@@ -146,16 +169,16 @@ def free_wg():
     used = {p["wg_n"] for p in state["people"] + state["testers"]}
     free = next((n for n in range(2, 250) if n not in used), None)
     if free is None:
-        raise Fail("ظرفیت پر است.")
+        raise Fail("ظرفیت پر است.", "No free places left.")
     return free
 
 
 def add_person(name, apply=True):
     name = " ".join(str(name).split())[:40]
     if not name:
-        raise Fail("یک نام بنویس.")
+        raise Fail("یک نام بنویس.", "Enter a name.")
     if any(p["name"] == name for p in state["people"]):
-        raise Fail("این نام قبلاً هست.")
+        raise Fail("این نام قبلاً هست.", "This name already exists.")
     free = free_wg()
     state["people"].append(new_person(name, free))
     if apply:
@@ -169,7 +192,8 @@ def new_person(name, wg_n):
         "id": secrets.token_hex(4), "name": name, "token": secrets.token_urlsafe(18),
         "uuid": f"{h[:8]}-{h[8:12]}-4{h[13:16]}-a{h[17:20]}-{h[20:]}",
         "ss": base64.b64encode(os.urandom(16)).decode(),
-        "wg_priv": priv, "wg_pub": pub, "wg_n": wg_n, "on": True, "up": 0, "down": 0, "seen": 0}
+        "wg_priv": priv, "wg_pub": pub, "wg_n": wg_n, "on": True, "at": now_ms(),
+        "up": 0, "down": 0, "seen": 0}
 
 
 def everyone():
@@ -181,7 +205,7 @@ def person(pid):
     for p in state["people"]:
         if p["id"] == pid:
             return p
-    raise Fail("این شخص پیدا نشد.")
+    raise Fail("این شخص پیدا نشد.", "Person not found.")
 
 
 def enabled(proto):
@@ -200,15 +224,17 @@ def entry():
     k = state["keys"]
     return {"host": state["host"], "domain": state["domain"], "port": state["port"], "sni": k["sni"],
             "pbk": k["reality_pub"], "sid": k["sid"], "cert": k["cert_sha"], "ws_path": k["ws_path"],
-            "ss": k["ss"], "wg_pub": k["wg_pub"], "on": [x for x in PROTOCOLS if enabled(x)]}
+            "ss": k["ss"], "wg_pub": k["wg_pub"], "on": [x for x in PROTOCOLS if enabled(x)],
+            "cdn": state["cdn"], "clean": state["clean"],
+            "wg_n": {p["id"]: p["wg_n"] for p in state["people"] + state["testers"]}}
 
 
 def links(p, e=None, label=""):
     """(protocol, text) pairs. Every text is a link an app can import, or a WireGuard file."""
     e = e or entry()
-    host = e["domain"] or e["host"]
+    host = e["host"] if e["cdn"] or not e["domain"] else e["domain"]  # a CDN carries WebSocket only
     addr = f"[{host}]" if ":" in host else host
-    wg_n = e.get("wg_n", {}).get(p["id"], p["wg_n"])
+    wg_n = e["wg_n"].get(p["id"])
     out = []
 
     def tag(name):
@@ -219,7 +245,7 @@ def links(p, e=None, label=""):
                     f"&pbk={e['pbk']}&sid={e['sid']}#{tag('Reality')}"))
     if "ws" in e["on"]:
         d = e["domain"]
-        out.append(("ws", f"vless://{p['uuid']}@{d}:{e['port']}?encryption=none&type=ws&security=tls"
+        out.append(("ws", f"vless://{p['uuid']}@{e['clean'] or d}:{e['port']}?encryption=none&type=ws&security=tls"
                     f"&sni={d}&fp=chrome&host={d}&path={quote(e['ws_path'], safe='')}#{tag('WebSocket')}"))
     if "hysteria" in e["on"]:
         out.append(("hysteria", f"hysteria2://{p['uuid']}@{addr}:{PROTOCOLS['hysteria'][0]}/"
@@ -227,7 +253,7 @@ def links(p, e=None, label=""):
     if "shadowsocks" in e["on"]:
         user = quote(SS_METHOD, safe="") + ":" + quote(f"{e['ss']}:{p['ss']}", safe="")
         out.append(("shadowsocks", f"ss://{user}@{addr}:{PROTOCOLS['shadowsocks'][0]}#{tag('Shadowsocks')}"))
-    if "wireguard" in e["on"]:
+    if "wireguard" in e["on"] and wg_n:
         out.append(("wireguard", "\n".join([
             "[Interface]", f"PrivateKey = {p['wg_priv']}", f"Address = {WG_NET}{wg_n}/32",
             "DNS = 1.1.1.1", "MTU = 1280", "", "[Peer]", f"PublicKey = {e['wg_pub']}",
@@ -236,27 +262,29 @@ def links(p, e=None, label=""):
     return out
 
 
+def foreign_file():
+    with open(ETC + "/server.json") as f:
+        return json.load(f)
+
+
+def my_id():
+    return "iran" if state["role"] == "iran" else foreign_file()["name"]
+
+
 def entries():
-    """(key, title, entry): this server first, then every foreign server it is linked to."""
-    here = "از ایران" if state["role"] == "iran" else "مستقیم به خارج"
-    out = [("here", here, entry())]
-    for name, e in state.get("remotes", {}).items():
-        out.append((name, "مستقیم به خارج" + ("" if name == "main" else f" ({name})"), e))
-    return out
+    """(server id, entry) of this server and every linked one, Iran first."""
+    return sorted({**state["remotes"], my_id(): entry()}.items(), key=lambda x: (x[0] != "iran", x[0]))
 
 
 def all_links(p):
-    multi = len(entries()) > 1
-    short = {"از ایران": "ایران"}
-    return [{"from": key, "title": title, "links": links(p, e, short.get(title, "خارج") if multi else "")}
-            for key, title, e in entries()]
+    """[(server id, [(protocol, text)])]"""
+    found = entries()
+    return [(key, links(p, e, "" if len(found) == 1 else "Iran" if key == "iran" else "Direct"))
+            for key, e in found]
 
 
 def link_text(p, where, proto):
-    for key, _, e in entries():
-        if key == where:
-            return dict(links(p, e)).get(proto)
-    return None
+    return dict(dict(all_links(p)).get(where, ())).get(proto)
 
 
 # ---------------------------------------------------------------- configs
@@ -342,10 +370,10 @@ def apply_users():
     if code:
         os.unlink(new)
         sys.stderr.write((out + err)[-1500:] + "\n")
-        raise Fail("این تغییر پذیرفته نشد و تنظیم قبلی فعال ماند.")
+        raise Fail("این تغییر پذیرفته نشد و تنظیم قبلی فعال ماند.", "The change was refused. The previous settings stay active.")
     os.replace(new, ETC + "/users.json")
     if run(["systemctl", "restart", "alirewa-users"])[0]:
-        raise Fail("سرویس اتصال‌ها بالا نیامد.")
+        raise Fail("سرویس اتصال‌ها بالا نیامد.", "The connection service did not start.")
 
 
 def apply_caddy():
@@ -355,10 +383,10 @@ def apply_caddy():
     if code:
         os.unlink(new)
         sys.stderr.write(err[-1500:] + "\n")
-        raise Fail("تنظیم دامنه پذیرفته نشد.")
+        raise Fail("تنظیم دامنه پذیرفته نشد.", "The domain settings were refused.")
     os.replace(new, CADDYFILE)
     if run(["systemctl", "reload-or-restart", "caddy"])[0]:
-        raise Fail("وب‌سرور بالا نیامد.")
+        raise Fail("وب‌سرور بالا نیامد.", "The web server did not start.")
 
 
 def commit(users=True, caddy=False):
@@ -462,73 +490,199 @@ def linked():
             if side == str(port):
                 found.add(name)
     live["linked"], live["checked"] = sorted(found), int(time.time())
-
-
-def sync():
-    """Iran side: give every foreign server the family list, take back its public entry data.
-    The request travels inside the tunnel, so nothing is exposed on the internet."""
-    if state["role"] != "iran":
-        return
-    with lock:
-        keep = ("id", "name", "token", "uuid", "ss", "wg_priv", "wg_pub", "on")
-        people = [{k: p[k] for k in keep} for p in state["people"] + state["testers"]]
-    fresh = {}
-    for s in tunnel_servers():
-        body = json.dumps({"secret": s.get("sync", ""), "people": people})
-        for tag, port, _ in tunnel_paths():
-            if tag.split("-", 2)[1] != s["name"]:
-                continue
-            code, out, _ = run(["curl", "-fsS", "-m", "15", "-x", f"socks5h://127.0.0.1:{port}", "-H",
-                                "X-Panel: 1", "--data-binary", "@-", SYNC_URL], stdin=body, timeout=20)
-            if code == 0:
-                fresh[s["name"]] = json.loads(out)
-                break
-    with lock:
-        names = {s["name"] for s in tunnel_servers()}
-        old = state.get("remotes", {})
-        new = {n: fresh.get(n) or old[n] for n in sorted(names) if n in fresh or n in old}
-        if new != old:
-            state["remotes"] = new
-            save()
-
-
-def sync_soon():
-    def job():
+    shut = []  # does the provider firewall of the Iran server let people in?
+    for port in (2096, 2053, 2054):
         try:
-            sync()
-        except (OSError, ValueError, subprocess.SubprocessError) as e:
-            sys.stderr.write(f"sync: {e}\n")
-    threading.Thread(target=job, daemon=True).start()
+            socket.create_connection((s["iran_ip"], port), timeout=4).close()
+        except OSError:
+            shut.append(port)
+    live["closed"] = shut
 
 
-def receive_sync(body):
-    """Foreign side of sync(). People added here by hand are kept."""
-    with open(ETC + "/server.json") as f:
-        want = json.load(f).get("sync", "")
-    if not want or not hmac.compare_digest(str(body.get("secret", "")), want):
-        return None
-    fields = {"id": r"[\w-]{4,20}", "name": r".{1,40}", "token": r"[\w-]{20,40}", "uuid": r"[0-9a-f-]{36}",
-              "ss": r"[\w+/=]{24}", "wg_priv": r"[\w+/=-]{43,44}", "wg_pub": r"[\w+/=-]{43,44}"}
-    sent = []
-    for p in body.get("people", [])[:200]:
-        if not all(re.fullmatch(rx, str(p.get(k, ""))) for k, rx in fields.items()):
-            return None
-        sent.append({**{k: p[k] for k in fields}, "on": bool(p.get("on")), "synced": True})
-    before = json.dumps([state["people"], state["testers"]])
-    for group, match in (("people", False), ("testers", True)):
-        old = {p["id"]: p for p in state[group]}
-        state[group] = [p for p in state[group] if not p.get("synced")]
-        for p in sent:
-            if p["id"].startswith("tester") != match:
+# ------------------------------------------------- the two panels as one
+#
+# The Iran panel keeps one request open to every foreign panel, inside the tunnel. Through it
+# both sides exchange the family list, the password and their status, and the foreign panel
+# hands over actions meant for the Iran server. Newest change wins. If the tunnel is down,
+# each panel keeps working alone and they catch up later.
+
+peers = {}    # server id -> {"view", "at", "watch"}
+jobs = []     # foreign side: actions waiting for the Iran panel
+answers = {}  # job id -> (code, data)
+outbox = {}   # Iran side: results to report, per foreign server
+bell = threading.Condition()
+relays = {}
+watched = 0   # last time somebody had this panel open
+FIELDS = {"id": r"[\w-]{4,20}", "name": r".{1,40}", "token": r"[\w-]{20,40}", "uuid": r"[0-9a-f-]{36}",
+          "ss": r"[\w+/=]{24}", "wg_priv": r"[\w+/=-]{43,44}", "wg_pub": r"[\w+/=-]{43,44}"}
+
+
+def ring():
+    with bell:
+        bell.notify_all()
+
+
+def message():
+    with lock:
+        people = state["people"] + (state["testers"][:1] if state["role"] == "iran" else [])
+        return {"people": [{k: p[k] for k in (*FIELDS, "on", "at")} for p in people],
+                "gone": state["gone"], "password": state["password"], "entry": entry(), "view": view(),
+                "watch": time.time() - watched < 40}
+
+
+def merge(msg, sender):
+    """Take over whatever changed more recently on the other server."""
+    for p in msg["people"][:250]:
+        if not all(re.fullmatch(rx, str(p[k])) for k, rx in FIELDS.items()) or type(p["at"]) is not int:
+            raise ValueError("bad person")
+    with lock:
+        mine, changed = {p["id"]: p for p in state["people"] + state["testers"]}, False
+        for pid, at in list(msg["gone"].items())[:1000]:
+            if re.fullmatch(FIELDS["id"], pid) and int(at) > state["gone"].get(pid, 0):
+                state["gone"][pid], changed = int(at), True
+        for p in msg["people"][:250]:
+            new, was = {**{k: p[k] for k in FIELDS}, "on": bool(p["on"]), "at": p["at"]}, mine.get(p["id"])
+            if state["gone"].get(p["id"], 0) >= p["at"] or (was and was["at"] >= p["at"]):
                 continue
-            was = old.get(p["id"], {})
-            state[group].append({"up": 0, "down": 0, "seen": 0, **was, **p,
-                                 "wg_n": was.get("wg_n") or 0})
-    for p in state["people"] + state["testers"]:
-        p["wg_n"] = p["wg_n"] or free_wg()
-    if json.dumps([state["people"], state["testers"]]) != before:
-        commit()
-    return {**entry(), "wg_n": {p["id"]: p["wg_n"] for p in state["people"] + state["testers"]}}
+            if was:
+                was.update(new)
+            else:
+                group = "testers" if p["id"].startswith("tester") else "people"
+                state[group].append({**new, "wg_n": free_wg(), "up": 0, "down": 0, "seen": 0})
+            changed = True
+        state["people"] = [p for p in state["people"] if state["gone"].get(p["id"], 0) < p["at"]]
+        pw = msg["password"]
+        if int(pw["at"]) > state["password"].get("at", 0) and re.fullmatch("[0-9a-f]{32}", pw["salt"]) \
+                and re.fullmatch("[0-9a-f]{128}", pw["hash"]) and USER_RE.fullmatch(pw["user"]):
+            state["password"], changed = {k: pw[k] for k in ("salt", "hash", "user", "at")}, True
+            sessions.clear()
+        if changed:
+            commit()
+        if state["remotes"].get(sender) != msg["entry"]:
+            state["remotes"][sender] = msg["entry"]
+            save()
+        peers[sender] = {"view": msg["view"], "at": time.time(), "watch": bool(msg["watch"])}
+
+
+def ask(server, what, body, limit):
+    """Iran side: one request to a foreign panel, over whichever tunnel path answers."""
+    speed = {p["tag"]: p["ms"] or 99999 for p in live["paths"]}
+    paths = [x for x in tunnel_paths() if x[0].split("-", 2)[1] == server["name"]]
+    text = json.dumps({**body, "secret": server.get("sync", "")})
+    for tag, port, _ in sorted(paths, key=lambda x: speed.get(x[0], 99999)):
+        code, out, _ = run(["curl", "-fsS", "-m", str(limit), "-x", f"socks5h://127.0.0.1:{port}",
+                            "--data-binary", "@-", PEER_URL + what], stdin=text, timeout=limit + 5)
+        if code == 0:
+            return json.loads(out)
+    return None
+
+
+def talk(server, wait):
+    name = server["name"]
+    results = outbox.pop(name, [])
+    reply = None
+    try:
+        reply = ask(server, "sync", {**message(), "wait": wait, "results": results}, wait + 12)
+    finally:
+        if reply is None and results:
+            outbox[name] = results + outbox.get(name, [])
+    if reply is None:
+        return False
+    merge(reply, name)
+    for job in reply["jobs"]:
+        code, data = (dispatch(job["name"], job["body"]) if job["name"] in REMOTE else (404, {}))
+        outbox.setdefault(name, []).append({"id": job["id"], "code": code, "data": data})
+    return True
+
+
+def relay(name):
+    good = False
+    while True:
+        server = next((s for s in tunnel_servers() if s["name"] == name), None)
+        if not server:
+            peers.pop(name, None)
+            del relays[name]
+            return
+        began = time.time()
+        try:
+            busy = time.time() - watched < 40
+            good = talk(server, 0 if not good or outbox.get(name) else 4 if busy else 20)
+        except Exception as e:  # a bad answer must not end the link
+            sys.stderr.write(f"relay {name}: {e!r}\n")
+            good = False
+        if not good or time.time() - began < 1:
+            time.sleep(1 if good or outbox.get(name) else 10)
+
+
+def keep_relays():
+    if state["role"] == "iran":
+        for s in tunnel_servers():
+            if s["name"] not in relays:
+                relays[s["name"]] = threading.Thread(target=relay, args=(s["name"],), daemon=True)
+                relays[s["name"]].start()
+
+
+def share():
+    """A shared value changed here: tell the other side now instead of at the next round."""
+    ring()
+
+    def job():
+        for s in tunnel_servers():
+            try:
+                talk(s, 0)
+            except Exception as e:
+                sys.stderr.write(f"share: {e!r}\n")
+    if state["role"] == "iran":
+        threading.Thread(target=job, daemon=True).start()
+
+
+def answer_sync(msg):
+    """Foreign side of talk()."""
+    merge(msg, "iran")
+    for x in msg["results"]:
+        answers[str(x["id"])] = (int(x["code"]), x["data"])
+    if msg["results"]:
+        ring()
+    learn_iran(str(msg["entry"]["host"]))
+    wait = min(float(msg["wait"]), 4 if time.time() - watched < 40 else 20)
+    with bell:
+        if not jobs and wait > 0:
+            bell.wait(wait)
+        todo, jobs[:] = jobs[:], []
+    return {**message(), "jobs": todo}
+
+
+def learn_iran(host):
+    """The reverse path needs the Iran address. Take it from the Iran server itself."""
+    ipaddress.ip_address(host)
+    if foreign_file().get("iran_ip") != host and live.get("learned") != host:
+        live["learned"] = host
+        threading.Timer(5, lambda: run([CLI, "iran-ip", host])).start()
+
+
+def remote(server, name, body):
+    """Run an action on the other server and wait for its result."""
+    if name not in REMOTE:
+        raise Fail("این گزینه اینجا کاربرد ندارد.", "Not available on this server.")
+    seen = peers.get(server)
+    if not seen or time.time() - seen["at"] > 75:
+        raise Fail("آن سرور الان از اینجا در دسترس نیست. از پنل خودش امتحان کن.",
+                   "That server cannot be reached from here right now. Use its own panel.")
+    if state["role"] == "iran":
+        target = next(s for s in tunnel_servers() if s["name"] == server)
+        reply = ask(target, "rpc", {"name": name, "body": body}, 90)
+        if reply:
+            return reply["code"], reply["data"]
+    else:
+        job = secrets.token_hex(8)
+        with bell:
+            jobs.append({"id": job, "name": name, "body": body})
+            bell.notify_all()
+            bell.wait_for(lambda: job in answers, 90)
+        if job in answers:
+            return answers.pop(job)
+    raise Fail("سرور دیگر به موقع جواب نداد. چند ثانیه بعد وضعیت را نگاه کن.",
+               "The other server did not answer in time. Check again in a few seconds.")
 
 
 def client_outbound(proto, p, e, address):
@@ -541,6 +695,8 @@ def client_outbound(proto, p, e, address):
                     "serverName": e["sni"], "fingerprint": "chrome", "password": e["pbk"],
                     "shortId": e["sid"]}}}
     if proto == "ws":
+        if address != "127.0.0.1":
+            address = e["clean"] or e["domain"]
         return {"protocol": "vless", "settings": {"address": address, "port": e["port"], "id": p["uuid"],
                                                   "encryption": "none"},
                 "streamSettings": {"network": "ws", "security": "tls",
@@ -555,7 +711,7 @@ def client_outbound(proto, p, e, address):
     if proto == "shadowsocks":
         return {"protocol": "shadowsocks", "settings": {"address": address, "port": port,
                                                         "method": SS_METHOD, "password": f"{e['ss']}:{p['ss']}"}}
-    wg_n = e.get("wg_n", {}).get(p["id"], p["wg_n"])
+    wg_n = e["wg_n"].get(p["id"], 0)
     return {"protocol": "wireguard", "settings": {
         "secretKey": p["wg_priv"], "address": [f"{WG_NET}{wg_n}/32"], "mtu": 1280, "noKernelTun": True,
         "peers": [{"publicKey": e["wg_pub"], "endpoint": f"{address}:{port}"}]}}
@@ -583,8 +739,9 @@ def self_test():
     try:
         with lock:
             tester = state["testers"][0]
-            items = [(key, title, x, client_outbound(x, tester, e, "127.0.0.1" if key == "here" else e["host"]))
-                     for key, title, e in entries() for x in e["on"]]
+            me = my_id()  # the foreign server tests only itself, the Iran server tests both
+            items = [(key, x, client_outbound(x, tester, e, "127.0.0.1" if key == me else e["host"]))
+                     for key, e in entries() if key != "iran" or key == me for x in e["on"]]
         base = 2300
         conf = {"log": {"loglevel": "none"}, "inbounds": [], "outbounds": [], "routing": {"rules": []}}
         for i, (*_, out) in enumerate(items):
@@ -599,12 +756,12 @@ def self_test():
             time.sleep(2)
             procs = [fetch_time("https://www.gstatic.com/generate_204", f"socks5h://127.0.0.1:{base + i}")
                      for i in range(len(items))]
-            results = [{"from": k, "title": t, "key": x, "ms": fetch_result(p)}
-                       for (k, t, x, _), p in zip(items, procs)]
-        best = next((i for i, r in enumerate(results) if r["ms"] is not None and r["from"] == "here"), None)
+            results = [{"from": k, "key": x, "ms": fetch_result(p)}
+                       for (k, x, _), p in zip(items, procs)]
+        best = next((i for i, r in enumerate(results) if r["ms"] is not None and r["from"] == me), None)
         pairs = [(name, fetch_time(url), fetch_time(url, f"socks5h://127.0.0.1:{base + best}")
                   if best is not None else None) for name, url in TEST_SITES]
-        sites = [{"name": n, "direct": fetch_result(a) is not None,
+        sites = [{"key": n, "direct": fetch_result(a) is not None,
                   "vpn": b is not None and fetch_result(b) is not None} for n, a, b in pairs]
         live["test"].update(at=int(time.time()), protocols=results, sites=sites)
     finally:
@@ -635,7 +792,7 @@ def monitor():
     while True:
         # every: number of 30-second ticks between runs
         for job, every, first in ((collect_stats, 1, 0), (check_cert, 2, 0), (probe, 2, 0),
-                                  (sync, 20, 1), (self_test, 720, 2)):
+                                  (keep_relays, 1, 0), (self_test, 720, 2)):
             if n % every == first:
                 try:
                     if job() and job is collect_stats:
@@ -647,15 +804,35 @@ def monitor():
         time.sleep(30)
 
 
+sample = {"at": 0.0}
+
+
 def machine():
+    """Load of this server. CPU and network speed are averages since the previous look."""
     try:
         with open("/proc/meminfo") as f:
             mem = {a.split(":")[0]: int(a.split()[1]) for a in f if a.split()[1].isdigit()}
         with open("/proc/uptime") as f:
             up = int(float(f.read().split()[0]))
+        now = time.time()
+        if now - sample["at"] >= 2:
+            with open("/proc/stat") as f:
+                cpu = [int(x) for x in f.readline().split()[1:9]]
+            with open("/proc/net/dev") as f:
+                net = [x.replace(":", " ").split() for x in f.readlines()[2:]]
+            net = [x for x in net if not re.match(r"lo$|docker|veth|br-", x[0])]
+            new = {"at": now, "busy": sum(cpu) - cpu[3] - cpu[4], "all": sum(cpu),
+                   "in": sum(int(x[1]) for x in net), "out": sum(int(x[9]) for x in net)}
+            if sample["at"]:
+                t = now - sample["at"]
+                new["cpu"] = round(100 * (new["busy"] - sample["busy"]) / max(1, new["all"] - sample["all"]))
+                new["rx"], new["tx"] = (max(0, round((new[k] - sample[k]) / t)) for k in ("in", "out"))
+            sample.clear()
+            sample.update(new)
         disk = shutil.disk_usage("/")
-        return {"ram": round(100 * (1 - mem["MemAvailable"] / mem["MemTotal"])),
-                "disk": round(100 * disk.used / disk.total), "uptime": up}
+        return {"cpu": sample.get("cpu", 0), "rx": sample.get("rx", 0), "tx": sample.get("tx", 0),
+                "ram": round(100 * (1 - mem["MemAvailable"] / mem["MemTotal"])), "ram_total": mem["MemTotal"] * 1024,
+                "disk": round(100 * disk.used / disk.total), "disk_total": disk.total, "uptime": up}
     except (OSError, KeyError, ValueError):
         return {}
 
@@ -674,23 +851,40 @@ def public_url():
 
 
 def view():
-    now, url = int(time.time()), public_url()
+    """Everything about this one server. The other panel shows the same thing."""
+    now = int(time.time())
     return {
-        "role": state["role"], "host": state["host"], "port": state["port"], "domain": state["domain"],
-        "cert": live["cert"], "sites": state["sites"], "machine": machine(),
+        "id": my_id(), "role": state["role"], "host": state["host"], "panel": f"{public_url()}/{state['base']}/",
+        "pages": f"{public_url()}/u/", "domain": state["domain"], "cdn": state["cdn"], "clean": state["clean"],
+        "cert": live["cert"], "sni": state["keys"]["sni"], "sites": state["sites"], "machine": machine(),
         "tunnel": {"mode": tunnel_mode(), "paths": live["paths"], "exit_ip": live["exit_ip"],
                    "checked": live["checked"], "linked": live["linked"], "exit": state["exit"],
                    "servers": [{"name": s["name"], "ip": s["ip"]} for s in tunnel_servers()]},
-        "test": live["test"],
-        "protocols": [{"key": k, "on": state["protocols"][k], "ready": enabled(k),
-                       "port": p, "net": n} for k, (p, n) in PROTOCOLS.items()],
-        "people": [{"id": p["id"], "name": p["name"], "on": p["on"], "up": p["up"], "down": p["down"],
-                    "seen": p["seen"], "online": p["seen"] > now - 75, "page": f"{url}/u/{p['token']}",
-                    "synced": p.get("synced", False), "groups": [
-                        {"from": g["from"], "title": g["title"],
-                         "links": [{"key": k, "text": t} for k, t in g["links"]]} for g in all_links(p)]}
-                   for p in state["people"]],
+        "test": live["test"], "scan": live["scan"], "closed": live["closed"],
+        "protocols": {k: {"on": state["protocols"][k], "ready": enabled(k)} for k in PROTOCOLS},
+        "usage": {p["id"]: {"up": p["up"], "down": p["down"], "seen": p["seen"], "online": p["seen"] > now - 75}
+                  for p in state["people"]},
     }
+
+
+def overview():
+    """What the browser gets: every server, and the one family they share."""
+    global watched
+    watched = time.time()
+    servers = [{**view(), "online": True}]
+    for key in state["remotes"]:
+        seen = peers.get(key)
+        if seen:
+            servers.append({**seen["view"], "id": key, "online": time.time() - seen["at"] < 75,
+                            "age": round(time.time() - seen["at"])})
+        else:
+            servers.append({"id": key, "role": "iran" if key == "iran" else "foreign",
+                            "host": state["remotes"][key]["host"], "online": False, "age": None})
+    servers.sort(key=lambda s: (s["role"] != "iran", s["id"]))
+    return {"me": my_id(), "user": state["password"]["user"], "servers": servers, "ports": {k: {"port": p, "net": n} for k, (p, n) in PROTOCOLS.items()},
+            "people": [{"id": p["id"], "name": p["name"], "on": p["on"], "token": p["token"],
+                        "groups": [{"from": k, "links": [{"key": x, "text": t} for x, t in found]}
+                                   for k, found in all_links(p)]} for p in state["people"]]}
 
 
 # ----------------------------------------------------------------- actions
@@ -701,88 +895,121 @@ def clean_domain(value):
     try:
         d = d.encode("idna").decode()
     except UnicodeError:
-        raise Fail("این دامنه درست نیست.")
+        raise Fail("این دامنه درست نیست.", "Not a valid domain.")
     if not DOMAIN_RE.match(d):
-        raise Fail("این دامنه درست نیست. نمونه: vpn.example.com")
+        raise Fail("این دامنه درست نیست. نمونه: vpn.example.com", "Not a valid domain. Example: vpn.example.com")
     return d
 
 
-def require_dns(domain):
+def require_dns(domain, cdn=CLOUDFLARE):
+    """The domain must point here, or to a CDN in front of us. Returns True for a CDN."""
     try:
         found = {a[4][0] for a in socket.getaddrinfo(domain, 80, type=socket.SOCK_STREAM)}
     except OSError:
         found = set()
-    if state["host"] not in found:
-        now = "، ".join(sorted(found)) or "هیچ آدرسی"
-        raise Fail(f"{domain} الان به {now} وصل است. یک رکورد A با مقدار {state['host']} بساز و "
-                   "چند دقیقه بعد دوباره بزن.")
+    if state["host"] in found:
+        return False
+    v4 = [ipaddress.ip_address(x) for x in found if ":" not in x]
+    if v4 and all(any(x in n for n in cdn) for x in v4):
+        return True
+    now = ", ".join(sorted(found))
+    raise Fail(f"{domain} الان به {now or 'هیچ آدرسی'} وصل است. یک رکورد A با مقدار {state['host']} بساز و "
+               "چند دقیقه بعد دوباره بزن.", f"{domain} points to {now or 'nothing'}. Create an A record "
+               f"with {state['host']} and try again in a few minutes.")
 
 
 def cli(*args, stdin=None):
     code, out, err = run([CLI, *args], stdin=stdin)
     if code:
         text = re.sub(r"\x1b\[[0-9;]*m", "", err).strip().splitlines()
-        raise Fail(text[-1].replace("ERR ", "") if text else "انجام نشد.")
+        text = text[-1].replace("ERR ", "") if text else ""
+        raise Fail("سرور این را نپذیرفت. " + text, text or "The server refused this.")
     return out
 
 
 def act_people_add(b):
     add_person(b.get("name", ""))
-    sync_soon()
+    share()
 
 
 def act_people_toggle(b):
     p = person(b.get("id"))
-    p["on"] = not p["on"]
+    p["on"], p["at"] = not p["on"], now_ms()
     commit()
-    sync_soon()
+    share()
 
 
 def act_people_delete(b):
-    state["people"].remove(person(b.get("id")))
+    p = person(b.get("id"))
+    state["people"].remove(p)
+    state["gone"][p["id"]] = now_ms()
     commit()
-    sync_soon()
+    share()
 
 
 def act_protocol(b):
     key = b.get("key")
     if key not in PROTOCOLS:
-        raise Fail("این پروتکل وجود ندارد.")
+        raise Fail("این پروتکل وجود ندارد.", "Unknown protocol.")
     on = not state["protocols"][key]
     if on and key == "reality" and not state["keys"]["sni"]:
         state["keys"]["sni"] = find_sni()
         if not state["keys"]["sni"]:
-            raise Fail("هیچ سایت مناسبی برای استتار از این سرور باز نشد. بعداً دوباره امتحان کن.")
+            raise Fail("هیچ سایت مناسبی برای استتار از این سرور باز نشد. بعداً دوباره امتحان کن.", "No suitable disguise site opened from this server. Try again later.")
     state["protocols"][key] = on
     commit()
 
 
 def act_domain(b):
     if not str(b.get("domain", "")).strip():
-        state["domain"] = ""
+        state["domain"], state["cdn"], state["clean"] = "", False, ""
     else:
         d = clean_domain(b["domain"])
         if any(s["domain"] == d for s in state["sites"]):
-            raise Fail("این دامنه برای یک سایت استفاده شده. یک زیردامنهٔ دیگر بده.")
-        require_dns(d)
+            raise Fail("این دامنه برای یک سایت استفاده شده. یک زیردامنهٔ دیگر بده.", "A site already uses this domain. Use another subdomain.")
+        state["cdn"] = bool(require_dns(d))
         state["domain"] = d
     live["cert"] = None
     commit(caddy=True)
 
 
+def act_clean(b):
+    """A Cloudflare address that still opens in Iran. Only the WebSocket links use it."""
+    ip = str(b.get("clean", "")).strip()
+    try:
+        if ip and ipaddress.ip_address(ip).version == 4 and not any(ipaddress.ip_address(ip) in n for n in CLOUDFLARE):
+            raise ValueError
+    except ValueError:
+        raise Fail("این یک آی‌پی کلادفلر نیست.", "Not a Cloudflare IP.")
+    if not state["cdn"]:
+        raise Fail("اول دامنه را پشت کلادفلر بگذار.", "Put the domain behind Cloudflare first.")
+    state["clean"] = ip
+    save()
+
+
+def act_sni(b):
+    """Change the site that Reality imitates, after checking that it works from here."""
+    name = clean_domain(b.get("sni", ""))
+    if not find_sni([name]):
+        raise Fail("این سایت از این سرور باز نشد یا TLS 1.3 و HTTP/2 ندارد. یکی دیگر امتحان کن.",
+                   "This site did not open from this server, or lacks TLS 1.3 and HTTP/2. Try another.")
+    state["keys"]["sni"] = name
+    commit()
+
+
 def act_site_add(b):
     if state["role"] != "iran":
-        raise Fail("روی سرور خارج پورت 443 مال تانل است. سایت‌ها را روی سرور ایران بگذار.")
+        raise Fail("روی سرور خارج پورت 443 مال تانل است. سایت‌ها را روی سرور ایران بگذار.", "Port 443 on the foreign server belongs to the tunnel. Put sites on the Iran server.")
     d = clean_domain(b.get("domain", ""))
     if d == state["domain"] or any(s["domain"] == d for s in state["sites"]):
-        raise Fail("این دامنه قبلاً اضافه شده.")
+        raise Fail("این دامنه قبلاً اضافه شده.", "This domain is already added.")
     try:
         port = int(b.get("port"))
     except (TypeError, ValueError):
         port = 0
     if not 1024 <= port <= 65535 or port in (SOCKS, PANEL, WS, API, 2019):
-        raise Fail("پورت باید عددی بین 1024 و 65535 باشد. نمونه: 3001")
-    require_dns(d)
+        raise Fail("پورت باید عددی بین 1024 و 65535 باشد. نمونه: 3001", "The port must be between 1024 and 65535. Example: 3001")
+    require_dns(d, CLOUDFLARE + ARVAN)
     state["sites"].append({"domain": d, "port": port})
     commit(users=False, caddy=True)
 
@@ -798,7 +1025,7 @@ def act_tunnel_use(b):
 
 def act_tunnel_add(b):
     if state["role"] != "iran":
-        raise Fail("توکن را باید در پنل سرور ایران وارد کنی.")
+        raise Fail("توکن برای سرور ایران است.", "The token belongs on the Iran server.")
     first = not tunnel_servers()
     cli("add", "-", stdin=str(b.get("token", "")))
     if first:
@@ -808,7 +1035,7 @@ def act_tunnel_add(b):
 
 def act_tunnel_remove(b):
     cli("remove", str(b.get("name", "")))
-    state.get("remotes", {}).pop(b.get("name"), None)
+    state["remotes"].pop(b.get("name"), None)
     if not tunnel_servers():
         state["exit"] = "direct"
         live.update(paths=[], exit_ip="")
@@ -817,49 +1044,99 @@ def act_tunnel_remove(b):
 
 def act_exit(b):
     if state["role"] != "iran" or b.get("exit") not in ("tunnel", "direct"):
-        raise Fail("این گزینه اینجا کاربرد ندارد.")
+        raise Fail("این گزینه اینجا کاربرد ندارد.", "Not available on this server.")
     if b["exit"] == "tunnel" and not tunnel_servers():
-        raise Fail("اول در تنظیمات، توکن سرور خارج را اضافه کن.")
+        raise Fail("اول یک سرور خارج اضافه کن.", "Add a foreign server first.")
     state["exit"] = b["exit"]
     commit()
 
 
-def act_self_test(b):
-    self_test()
+def act_test(b):
+    jobs_ = [threading.Thread(target=f) for f in (probe, self_test)]
+    for t in jobs_:
+        t.start()
+    for t in jobs_:
+        t.join()
 
 
-def act_tunnel_test(b):
-    probe()
+def act_forget_iran(b):
+    if state["role"] != "foreign":
+        raise Fail("این گزینه اینجا کاربرد ندارد.", "Not available on this server.")
+    cli("iran-ip", "none")
+    state["remotes"].pop("iran", None)
+    peers.pop("iran", None)
+    live.update(linked=None, learned=None)
+    save()
 
 
-def act_iran_ip(b):
-    ip = str(b.get("ip", "")).strip()
-    try:
-        ipaddress.ip_address(ip)
-    except ValueError:
-        raise Fail("این IP درست نیست.")
-    cli("iran-ip", ip)
-
-
-def act_password(b):
-    if not check_password(str(b.get("old", ""))):
-        raise Fail("رمز فعلی درست نیست.")
-    new = str(b.get("new", ""))
-    if len(new) < 10:
-        raise Fail("رمز تازه باید دست‌کم ۱۰ نویسه باشد.")
-    state["password"] = hash_password(new)
+def set_login(user, pw):
+    user = user.strip() or state["password"]["user"]
+    if not USER_RE.fullmatch(user):
+        raise Fail("نام کاربری ۳ تا ۳۲ حرف انگلیسی یا عدد باشد.", "Username: 3 to 32 letters or digits.")
+    if len(pw) < 10:
+        raise Fail("رمز تازه باید دست‌کم ۱۰ نویسه باشد.", "The new password needs at least 10 characters.")
+    state["password"] = {**hash_password(pw), "user": user, "at": now_ms()}
     save()
     sessions.clear()
 
 
+def act_password(b):
+    if not check_password(str(b.get("old", ""))):
+        raise Fail("رمز فعلی درست نیست.", "The current password is wrong.")
+    set_login(str(b.get("user", "")), str(b.get("new", "")))
+    share()
+
+
+def act_scan(b):
+    """Try random Cloudflare addresses from inside Iran and keep the fastest that open our domain."""
+    name = next((e["domain"] for _, e in entries() if e["cdn"]), None)
+    if not name:
+        raise Fail("اول دامنهٔ سرور خارج را پشت کلادفلر بگذار.", "Put the foreign server's domain behind Cloudflare first.")
+    nets = [ipaddress.ip_network(n) for n in ("104.16.0.0/13", "172.64.0.0/14", "162.159.0.0/16", "188.114.96.0/22")]
+    found = []
+    for _ in range(4):
+        ips = [str(n[secrets.randbelow(n.num_addresses)]) for n in nets for _ in range(6)]
+        procs = [(ip, subprocess.Popen(["curl", "-s", "-o", "/dev/null", "-m", "5", "--noproxy", "*", "--resolve",
+                                        f"{name}:2096:{ip}", "-w", "%{http_code} %{time_appconnect}",
+                                        f"https://{name}:2096/"], stdout=subprocess.PIPE, text=True)) for ip in ips]
+        for ip, p in procs:
+            out = p.communicate()[0].split()
+            if p.returncode == 0 and out[0] != "000":
+                found.append({"ip": ip, "ms": round(float(out[1]) * 1000)})
+    live["scan"] = {"at": int(time.time()), "ips": sorted(found, key=lambda x: x["ms"])[:5]}
+
+
 ACTIONS = {
     "people/add": act_people_add, "people/toggle": act_people_toggle, "people/delete": act_people_delete,
-    "protocol": act_protocol, "domain": act_domain, "sites/add": act_site_add,
-    "sites/delete": act_site_delete, "tunnel/use": act_tunnel_use, "tunnel/add": act_tunnel_add,
-    "tunnel/test": act_tunnel_test, "tunnel/remove": act_tunnel_remove, "tunnel/exit": act_exit,
-    "test": act_self_test, "tunnel/iran-ip": act_iran_ip, "password": act_password,
+    "protocol": act_protocol, "sni": act_sni, "domain": act_domain, "clean": act_clean,
+    "sites/add": act_site_add, "sites/delete": act_site_delete, "tunnel/use": act_tunnel_use,
+    "tunnel/add": act_tunnel_add, "tunnel/remove": act_tunnel_remove, "tunnel/exit": act_exit,
+    "tunnel/forget": act_forget_iran, "test": act_test, "scan": act_scan, "password": act_password,
 }
-UNLOCKED = {"tunnel/test", "test"}  # slow and read-only, must not hold the lock
+# What one panel may do on the other server. The family and the password travel by merge() instead.
+REMOTE = {"protocol", "sni", "domain", "clean", "sites/add", "sites/delete", "tunnel/use", "tunnel/add",
+          "tunnel/remove", "tunnel/exit", "test", "scan"}
+UNLOCKED = {"test", "scan"}  # slow and read-only, must not hold the lock
+
+
+def dispatch(name, body):
+    """Run an action on this server. Returns an HTTP status and the answer."""
+    try:
+        if name in UNLOCKED:
+            ACTIONS[name](body)
+        else:
+            with lock:
+                ACTIONS[name](body)
+        if name.startswith("tunnel/"):
+            threading.Timer(5, probe).start()
+            threading.Timer(6, keep_relays).start()
+        return 200, {}
+    except Fail as e:
+        return 400, {"error": e.text}
+    except (OSError, subprocess.SubprocessError) as e:
+        sys.stderr.write(f"{name}: {e}\n")
+        return 500, {"error": {"fa": "سرور این کار را انجام نداد. لاگ: Alirewa logs",
+                               "en": "The server failed. Log: Alirewa logs"}}
 
 # ------------------------------------------------------------------- http
 
@@ -880,30 +1157,69 @@ NAMES = {"reality": "Reality", "ws": "WebSocket", "hysteria": "Hysteria2",
          "wireguard": "WireGuard", "shadowsocks": "Shadowsocks"}
 
 
-def person_page(p):
+WORDS = {
+    "fa": {"dir": "rtl", "title": "اتصال", "lead": "این صفحه فقط مال خودت است. لینکش را برای کسی نفرست.",
+           "other": "English", "otherlang": "en", "device": "دستگاه", "android": "اندروید", "ios": "آیفون", "windows": "ویندوز", "mac": "مک",
+           "install": "{} را نصب کن", "copy1": "از «راه‌های اتصال» پایین همین صفحه، لینک اول را کپی کن",
+           "android3": "در برنامه دکمهٔ + را بزن، وارد کردن از کلیپ‌بورد را انتخاب کن و وصل شو",
+           "windows3": "در برنامه {} را بزن و پروکسی سیستم را روشن کن",
+           "wgfile": "پایین همین صفحه، فایل {} را بگیر و با همان برنامه باز کن", "wgon": "کلید اتصال را روشن کن",
+           "ways": "راه‌های اتصال", "waysnote": "اگر یکی وصل نشد، بعدی را امتحان کن.",
+           "iran": "از سرور ایران", "iran_about": "اول این‌ها را امتحان کن. وقتی اینترنت خارج محدود است هم وصل می‌شوند.",
+           "direct": "مستقیم به خارج", "direct_about": "اگر سرور ایران قطع بود، از این‌ها استفاده کن.",
+           "file": "گرفتن فایل", "copy": "کپی لینک", "qr": "کد QR",
+           "sub": "برنامه‌هایی که اشتراک دارند همهٔ لینک‌ها را از یک آدرس می‌گیرند و به‌روز نگه می‌دارند.",
+           "subcopy": "کپی لینک اشتراک", "copied": "کپی شد", "copythis": "این متن را کپی کن",
+           "yes": "این دستگاه الان از وی‌پی‌ان رد می‌شود", "no": "این دستگاه الان به وی‌پی‌ان وصل نیست"},
+    "en": {"dir": "ltr", "title": "Connect", "lead": "This page is only for you. Do not share its link.",
+           "other": "فارسی", "otherlang": "fa", "device": "Device", "android": "Android", "ios": "iPhone", "windows": "Windows", "mac": "Mac",
+           "install": "Install {}", "copy1": "Copy the first link under “Ways to connect” below",
+           "android3": "In the app tap +, choose import from clipboard, then connect",
+           "windows3": "In the app press {} and turn on the system proxy",
+           "wgfile": "Get the {} file below and open it with the app", "wgon": "Turn the connection on",
+           "ways": "Ways to connect", "waysnote": "If one does not connect, try the next.",
+           "iran": "Through the Iran server", "iran_about": "Try these first. They also work when foreign internet is restricted.",
+           "direct": "Straight to the foreign server", "direct_about": "Use these if the Iran server is down.",
+           "file": "Get file", "copy": "Copy link", "qr": "QR code",
+           "sub": "Apps with subscriptions fetch every link from one address and keep them up to date.",
+           "subcopy": "Copy subscription link", "copied": "Copied", "copythis": "Copy this text",
+           "yes": "This device is going through the VPN", "no": "This device is not connected to the VPN"},
+}
+
+
+def person_page(p, lang):
+    w = WORDS[lang]
     with open(WEB + "/person.html", encoding="utf-8") as f:
         page = f.read()
-    groups = []
-    for g in all_links(p):
+    groups, found = [], all_links(p)
+    for where, items in found:
         rows = []
-        for key, text in g["links"]:
-            wg, at = key == "wireguard", f"{p['token']}/{g['from']}"
+        for key, text in items:
+            at = f"{p['token']}/{where}"
             rows.append(
-                f'<li class="config"><div class="config-head"><h4><bdi>{NAMES[key]}</bdi></h4>'
-                f'<div class="actions">' +
-                (f'<a class="btn" href="{at}/alirewa.conf" download>گرفتن فایل</a>' if wg else
-                 f'<button class="btn" type="button" data-copy="{html.escape(text)}">کپی لینک</button>') +
+                f'<li class="config"><h4><bdi>{NAMES[key]}</bdi></h4><div class="actions">' +
+                (f'<a class="btn" href="{at}/alirewa.conf" download>{w["file"]}</a>' if key == "wireguard" else
+                 f'<button class="btn" type="button" data-copy="{html.escape(text)}">{w["copy"]}</button>') +
                 f'<button class="btn btn--quiet" type="button" data-qr="{at}/{key}.svg" '
-                f'aria-expanded="false">کد QR</button></div></div>'
-                f'<img class="qr" alt="کد QR برای {NAMES[key]}" hidden></li>')
-        groups.append(f'<h3>{html.escape(g["title"])}</h3><ul class="configs">{"".join(rows)}</ul>')
+                f'aria-expanded="false">{w["qr"]}</button></div>'
+                f'<img class="qr" alt="{w["qr"]}, {NAMES[key]}" hidden></li>')
+        kind = "iran" if where == "iran" else "direct"
+        head = f'<h3>{w[kind]}</h3><p class="note">{w[kind + "_about"]}</p>' if len(found) > 1 else ""
+        groups.append(f'<div class="group">{head}<ul class="configs">{"".join(rows)}</ul></div>')
     sub = ""
     if state["domain"] and live["cert"]:
         url = html.escape(f"{public_url()}/u/{p['token']}/sub")
-        sub = (f'<p class="note">برنامه‌هایی که اشتراک می‌گیرند همهٔ لینک‌ها را یک‌جا از این آدرس برمی‌دارند.</p>'
-               f'<button class="btn" type="button" data-copy="{url}">کپی لینک اشتراک</button>')
-    return (page.replace("{{name}}", html.escape(p["name"])).replace("{{configs}}", "".join(groups))
-            .replace("{{sub}}", sub))
+        sub = (f'<div class="group"><p class="note">{w["sub"]}</p>'
+               f'<div class="actions"><button class="btn" type="button" data-copy="{url}">{w["subcopy"]}</button></div></div>')
+    wg, ng, n = ("<bdi>WireGuard</bdi>", '<a href="https://github.com/2dust/v2rayNG/releases" rel="noreferrer"><bdi>v2rayNG</bdi></a>',
+                 '<a href="https://github.com/2dust/v2rayN/releases" rel="noreferrer"><bdi>v2rayN</bdi></a>')
+    apple = [w["install"].format(wg + " (<bdi>App Store</bdi>)"), w["wgfile"].format(wg), w["wgon"]]
+    guides = {"android": [w["install"].format(ng), w["copy1"], w["android3"]], "ios": apple,
+              "windows": [w["install"].format(n), w["copy1"], w["windows3"].format('<bdi dir="ltr">Ctrl+V</bdi>')], "mac": apple}
+    steps = "".join(f'<ol class="steps" data-for="{d}" hidden>' + "".join(f"<li>{x}</li>" for x in g) + "</ol>"
+                    for d, g in guides.items())
+    values = {**w, "lang": lang, "steps": steps, "configs": "".join(groups), "subscribe": sub, "name": html.escape(p["name"])}
+    return re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], page)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -955,14 +1271,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.session():
                     return self.json(401, {"error": "login"})
                 with lock:
-                    return self.json(200, view())
+                    return self.json(200, overview())
             if name == "api/token":
                 if not self.session():
                     return self.json(401, {"error": "login"})
                 if state["role"] != "foreign":
                     return self.json(404, {})
                 return self.json(200, {"token": cli("token").strip()})
-            m = re.fullmatch(r"api/qr/(\w+)/(\w+)/(\w+)\.svg", name)
+            m = re.fullmatch(r"api/qr/(\w+)/([\w-]+)/(\w+)\.svg", name)
             if m and self.session():
                 p = next((p for p in state["people"] if p["id"] == m.group(1)), None)
                 return self.qr(p, m.group(2), m.group(3))
@@ -979,7 +1295,7 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = None
 
     def asset(self, name):
-        if name not in ("index.html", "app.css", "app.js", "person.js", "vazirmatn.woff2"):
+        if name not in ("index.html", "app.css", "app.js", "theme.js", "person.js", "vazirmatn.woff2"):
             return self.reply(404, "404")
         with open(os.path.join(WEB, name), "rb") as f:
             data = f.read()
@@ -996,21 +1312,22 @@ class Handler(BaseHTTPRequestHandler):
         if not p or not p["on"]:
             return self.reply(404, "404")
         if rest == "":
-            return self.reply(200, person_page(p), "text/html")
+            lang = "en" if urlsplit(self.path).query == "lang=en" else "fa"
+            return self.reply(200, person_page(p, lang), "text/html")
         if rest == "/me":  # the page asks: does this device reach us through the VPN?
             own = {state["host"], live["exit_ip"], "127.0.0.1"} - {""}
-            own |= {s["ip"] for s in tunnel_servers()}
+            own |= {s["ip"] for s in tunnel_servers()} | {e["host"] for e in state["remotes"].values()}
             return self.json(200, {"vpn": self.client() in own})
         if rest == "/sub":
-            body = "\n".join(t for g in all_links(p) for k, t in g["links"] if k != "wireguard")
+            body = "\n".join(t for _, found in all_links(p) for k, t in found if k != "wireguard")
             return self.reply(200, base64.b64encode(body.encode()),
                               extra=[("Profile-Title", "Alirewa"), ("Profile-Update-Interval", "12")])
-        m = re.fullmatch(r"/(\w+)/alirewa\.conf", rest)
+        m = re.fullmatch(r"/([\w-]+)/alirewa\.conf", rest)
         text = m and link_text(p, m.group(1), "wireguard")
         if text:
             return self.reply(200, text, "application/octet-stream",
                               [("Content-Disposition", "attachment; filename=alirewa.conf")])
-        m = re.fullmatch(r"/(\w+)/(\w+)\.svg", rest)
+        m = re.fullmatch(r"/([\w-]+)/(\w+)\.svg", rest)
         if m:
             return self.qr(p, m.group(1), m.group(2))
         self.reply(404, "404")
@@ -1022,9 +1339,9 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             size = -1
-        if path == "/sync" and state["role"] == "foreign" and not self.headers.get("X-Forwarded-For") \
-                and 0 < size < 200000:
-            return self.sync(size)
+        if path in ("/sync", "/rpc") and state["role"] == "foreign" and not self.headers.get("X-Forwarded-For") \
+                and 0 < size < 500000:
+            return self.peer(path, size)
         # The custom header cannot be sent cross-site without a CORS preflight.
         if not path.startswith(base) or not 0 <= size <= 20000 or self.headers.get("X-Panel") != "1":
             self.close_connection = True
@@ -1034,7 +1351,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise ValueError
         except ValueError:
-            return self.json(400, {"error": "درخواست خوانده نشد."})
+            return self.json(400, {"error": {"fa": "درخواست خوانده نشد.", "en": "Bad request."}})
         name = path[len(base):]
         if name == "login":
             return self.login(body)
@@ -1044,44 +1361,47 @@ class Handler(BaseHTTPRequestHandler):
         if name == "logout":
             sessions.pop(sid, None)
             return self.json(200, {})
-        act = ACTIONS.get(name)
-        if not act:
-            return self.json(404, {"error": "404"})
+        if name not in ACTIONS:
+            return self.json(404, {})
+        target = str(body.pop("server", "") or my_id())
         try:
-            if name in UNLOCKED:
-                act(body)
-            else:
-                with lock:
-                    act(body)
-            if name.startswith("tunnel/") and name != "tunnel/test":
-                threading.Timer(5, probe).start()
-                threading.Timer(8, sync_soon).start()
-            with lock:
-                return self.json(200, view())
+            code, data = dispatch(name, body) if target == my_id() else remote(target, name, body)
         except Fail as e:
-            return self.json(400, {"error": str(e)})
-        except (OSError, subprocess.SubprocessError) as e:
-            sys.stderr.write(f"{name}: {e}\n")
-            return self.json(500, {"error": "سرور این کار را انجام نداد. لاگ: alirewa-tunnel logs"})
+            code, data = 400, {"error": e.text}
+        if code != 200:
+            return self.json(code, data)
+        with lock:
+            return self.json(200, overview())
 
-    def sync(self, size):
+    def peer(self, what, size):
+        """Requests from the Iran panel, which arrive through the tunnel only."""
+        code, data = 403, {}
         try:
-            with lock:
-                data = receive_sync(json.loads(self.rfile.read(size)))
-        except (ValueError, TypeError, AttributeError, Fail):
-            data = None
-        self.json(200 if data else 403, data or {})
+            body = json.loads(self.rfile.read(size))
+            want = foreign_file().get("sync", "")
+            if want and hmac.compare_digest(str(body.get("secret", "")), want):
+                if what == "/sync":
+                    data = answer_sync(body)
+                else:
+                    done, result = dispatch(body["name"], body["body"]) if body["name"] in REMOTE else (404, {})
+                    data = {"code": done, "data": result}
+                code = 200
+        except (ValueError, TypeError, KeyError, AttributeError, Fail) as e:
+            sys.stderr.write(f"peer: {e!r}\n")
+            code, data = 400, {}
+        self.json(code, data)
 
     def login(self, body):
         ip, now = self.client(), time.time()
         recent = [t for t in failures.get(ip, []) if t > now - 900]
         if len(recent) >= 6:
-            return self.json(429, {"error": "تلاش‌ها زیاد بود. یک ربع دیگر امتحان کن."})
-        if not check_password(str(body.get("password", ""))[:200]):
+            return self.json(429, {"error": {"fa": "تلاش‌ها زیاد بود. یک ربع دیگر امتحان کن.", "en": "Too many attempts. Try again in 15 minutes."}})
+        good = check_password(str(body.get("password", ""))[:200])
+        if not good or str(body.get("user", "")).strip().lower() != state["password"]["user"].lower():
             if len(failures) > 5000:
                 failures.clear()
             failures[ip] = recent + [now]
-            return self.json(403, {"error": "رمز درست نیست."})
+            return self.json(403, {"error": {"fa": "نام کاربری یا رمز درست نیست.", "en": "Wrong username or password."}})
         failures.pop(ip, None)
         for k in [k for k, t in sessions.items() if t < now]:
             del sessions[k]
@@ -1105,12 +1425,19 @@ def main():
         load()
         check_cert()
         print(f"{public_url()}/{state['base']}/")
-    elif cmd == "password":
+    elif cmd == "login":  # new username and password; empty means keep and random
         load()
-        new = secrets.token_urlsafe(9)
-        state["password"] = hash_password(new)
-        save()
-        print(new)
+        new = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else secrets.token_urlsafe(9)
+        set_login(sys.argv[2] if len(sys.argv) > 2 else "", new)
+        print(f"Username:  {state['password']['user']}\nPassword:  {new}")
+    elif cmd == "do":  # do ACTION key=value ... ; only while the panel service is stopped
+        load()
+        ACTIONS[sys.argv[2]](dict(x.split("=", 1) for x in sys.argv[3:]))
+    elif cmd == "scan":
+        load()
+        act_scan({})
+        for x in live["scan"]["ips"]:
+            print(f"{x['ip']:<16} {x['ms']} ms")
     elif cmd == "test":
         load()
         check_cert()
@@ -1118,7 +1445,7 @@ def main():
         for t in live["test"]["protocols"]:
             print(f"{t['from']}-{t['key']}", "OK" if t["ms"] is not None else "DOWN", t["ms"] or "")
         for t in live["test"]["sites"]:
-            print("site", t["name"], "direct=" + str(t["direct"]), "vpn=" + str(t["vpn"]))
+            print("site", t["key"], "direct=" + str(t["direct"]), "vpn=" + str(t["vpn"]))
     elif cmd == "serve":
         load()
         threading.Thread(target=monitor, daemon=True).start()

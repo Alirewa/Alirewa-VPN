@@ -1,5 +1,5 @@
-"""Panel preview without a server: python tests/dev_panel.py [iran|foreign] , password: preview-only"""
-import os, sys, tempfile, json, time, base64
+"""Panel preview without servers: python tests/dev_panel.py [iran|foreign] (login: admin / preview-only)"""
+import base64, copy, json, os, sys, tempfile, time
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ["ALIREWA_ETC"] = tempfile.mkdtemp()
 sys.path.insert(0, root + "/panel")
@@ -8,34 +8,51 @@ import panel as P
 role = sys.argv[1] if len(sys.argv) > 1 else "iran"
 key = lambda: base64.b64encode(os.urandom(32)).decode()
 P.xray_keys = lambda kind: (key(), key())
-P.apply_users = P.apply_caddy = P.collect_stats = P.probe = P.sync = lambda: None
-P.self_test = lambda: time.sleep(1)
-P.find_sni = lambda: "www.example.com"
-P.require_dns = lambda d: None
+P.apply_users = P.apply_caddy = P.collect_stats = P.probe = P.keep_relays = P.share = lambda: None
+P.self_test = P.act_scan = lambda *a: time.sleep(1)
+P.find_sni = lambda names=(): (names or ["www.digikala.com"])[0]
+P.require_dns = lambda d, cdn=None: False
 P.cli = lambda *a, stdin=None: "AT1." + "x" * 400
-P.machine = lambda: {"ram": 31, "disk": 22, "uptime": 400000}
-server = {"name": "main", "ip": "203.0.113.5"}
-P.tunnel_servers = lambda: [server] if role == "iran" else []
+P.foreign_file = lambda: {"name": "main"}
 P.ssl.PEM_cert_to_DER_cert = lambda s: b"x"
 open(P.ETC + "/users-cert.pem", "w").close()
-P.init(role, "198.51.100.7")
-P.state["password"] = P.hash_password("preview-only")
-P.state["base"] = "dev"
-for n, up, seen in (("مامان", 4.2e9, 20), ("بابا", 9e8, 7200), ("Sara", 0, 0)):
-    P.add_person(n, apply=False)
-    P.state["people"][-1].update(down=int(up), seen=int(time.time()) - seen if seen else 0)
+servers = [{"name": "main", "ip": "203.0.113.5"}]
+load = {"iran": (12, 41, 38), "foreign": (4, 78, 22)}
+
+
+def build(r, host):
+    P.tunnel_servers = lambda: servers if r == "iran" else []
+    P.machine = lambda: dict(zip(("cpu", "ram", "disk"), load[r]), rx=2.4e6, tx=3.1e5, ram_total=2.1e9, disk_total=3.2e10, uptime=4e5)
+    P.init(r, host)
+    P.state["keys"]["sni"] = "www.digikala.com" if r == "iran" else "www.samsung.com"
+    P.live.update(exit_ip="", paths=[], linked=None, closed=[])
+    if r == "iran":
+        P.live.update(exit_ip="203.0.113.5", checked=int(time.time()), paths=[
+            {"tag": "t-main-" + m, "server": "main", "method": m, "ip": "203.0.113.5", "ms": ms}
+            for m, ms in (("reality", 92), ("xhttp", 118), ("hysteria", None), ("reverse", 131))])
+    else:
+        P.state.update(domain="de.example.com", cdn=True, clean="104.17.3.9")
+        P.live.update(linked=["reality", "xhttp"], closed=[2054], cert=True)
+    P.live["scan"] = {"at": 1, "ips": [{"ip": "104.17.3.9", "ms": 61}, {"ip": "172.66.1.20", "ms": 74}]} if r == "iran" else {"at": 0, "ips": []}
+    P.live["test"] = {"running": False, "at": int(time.time()) - 600, "sites": [{"key": k, "direct": r != "iran", "vpn": True} for k, _ in P.TEST_SITES],
+                      "protocols": [{"from": P.my_id(), "key": x, "ms": None if x == "hysteria" and r == "iran" else 90} for x in P.entry()["on"]]}
+
+
+other = "foreign" if role == "iran" else "iran"
+hosts = {"iran": "198.51.100.7", "foreign": "203.0.113.5"}
+build(other, hosts[other])
+theirs, their_entry, their_id = copy.deepcopy(P.view()), P.entry(), P.my_id()
+build(role, hosts[role])
+P.state["people"] = []
+for name, used, seen in (("مامان", 4.2e9, 20), ("بابا", 9e8, 7200), ("Sara", 0, 0)):
+    P.add_person(name, apply=False)
+    P.state["people"][-1].update(down=int(used), seen=int(time.time()) - seen if seen else 0)
 P.state["people"][2]["on"] = False
-if role == "iran":
-    P.state["remotes"] = {"main": {**P.entry(), "host": "203.0.113.5"}}
-    P.live.update(exit_ip="203.0.113.5", checked=int(time.time()), paths=[
-        {"tag": "t-main-" + m, "server": "main", "method": m, "ip": "203.0.113.5", "ms": ms}
-        for m, ms in (("reality", 92), ("xhttp", 118), ("hysteria", None), ("reverse", 131))])
-else:
-    P.live.update(linked=["reality", "xhttp"])
-P.live["test"].update(at=int(time.time()) - 600, sites=[{"name": n, "direct": False, "vpn": True} for n, _ in P.TEST_SITES],
-    protocols=[{"from": k, "title": t, "key": x, "ms": None if (k, x) == ("main", "hysteria") else 90}
-               for k, t, e in P.entries() for x in e["on"]])
+their_entry["wg_n"] = {p["id"]: p["wg_n"] for p in P.state["people"]}
+P.state["remotes"] = {their_id: their_entry}
+P.peers[their_id] = {"view": theirs, "at": time.time() + 10 ** 6, "watch": False}
+P.state["password"] = {**P.hash_password("preview-only"), "user": "admin", "at": 1}
+P.state["base"] = "dev"
 P.save()
 P.qr_svg = lambda t: b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M1 1h3v3H1zM5 1h3v3H5zM1 5h3v3H1z"/></svg>'
-print("http://127.0.0.1:2095/dev/  family page: /u/" + P.state["people"][1]["token"], flush=True)
 P.ThreadingHTTPServer(("127.0.0.1", P.PANEL), P.Handler).serve_forever()

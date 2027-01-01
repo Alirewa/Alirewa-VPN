@@ -7,11 +7,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m py_compile panel/panel.py && node --check panel/app.js && node --check panel/person.js
+      - run: python3 -m py_compile panel/panel.py && node --check panel/app.js && node --check panel/person.js && node --check panel/theme.js
       - run: shellcheck -S warning install.sh tests/*.sh
   tunnel:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:

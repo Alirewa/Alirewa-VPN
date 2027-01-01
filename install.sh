@@ -15,7 +15,7 @@ REPO="Alirewa/Alirewa-VPN"
 
 APP=/opt/alirewa-tunnel
 ETC=/etc/alirewa-tunnel
-BIN=/usr/local/bin/alirewa-tunnel
+BIN=/usr/local/bin/Alirewa
 UNIT=/etc/systemd/system/alirewa-tunnel.service
 SERVICE=alirewa-tunnel
 SOCKS_PORT=2080
@@ -42,18 +42,24 @@ Install:
 
 Foreign tunnel ports: --reality-port 443 --xhttp-port 8443 --hysteria-port 443 --reverse-port 2087
 
-Manage:
-  alirewa-tunnel link            address of the web panel
-  alirewa-tunnel password        set a new panel password and print it
-  alirewa-tunnel status          services, and the live exit IP
-  alirewa-tunnel test            test every tunnel path (Iran side)
-  alirewa-tunnel check           connect with every protocol, open filtered sites
-  alirewa-tunnel use auto|PATH   automatic failover, or pin one path
-  alirewa-tunnel add TOKEN | remove NAME    foreign servers (Iran side)
-  alirewa-tunnel token           token for the Iran server (foreign side)
-  alirewa-tunnel iran-ip IP      set the Iran server address (foreign side)
-  alirewa-tunnel docker-proxy on|off        let Docker pull images via the tunnel
-  alirewa-tunnel update | logs | restart | uninstall
+On the server, type:  Alirewa          a numbered menu
+or directly:
+  Alirewa status | start | stop | restart | logs
+  Alirewa link                   address of the web panel
+  Alirewa reset                  new panel username and password
+  Alirewa domain NAME            connect a domain, with an SSL certificate
+  Alirewa clean-ip [IP]          find fast Cloudflare addresses, or set one
+  Alirewa ports                  ports to open in the provider firewall
+  Alirewa bbr                    turn on BBR and network tuning
+  Alirewa test                   test the tunnel, the protocols and filtered sites
+  Alirewa use auto|PATH          automatic tunnel path, or pin one (Iran)
+  Alirewa add TOKEN | remove NAME    foreign servers (Iran)
+  Alirewa token                  token for the Iran server (foreign)
+  Alirewa iran-ip IP|none        address of the Iran server (foreign)
+  Alirewa docker-proxy on|off    Docker pulls images through the tunnel (Iran)
+  Alirewa backup | restore FILE
+  Alirewa update                 newest version, keeps people and settings
+  Alirewa uninstall
 EOF
 }
 
@@ -80,8 +86,9 @@ need_files() {
   [[ ! -f "$here/panel/panel.py" ]] || return 0
   say "Downloading Alirewa VPN"
   tmp=$(mktemp -d)
-  curl -fsSL --connect-timeout 15 --retry 2 -m 120 -o "$tmp/r.tgz" \
-    "https://github.com/$REPO/archive/refs/heads/main.tar.gz" ||
+  local url="https://github.com/$REPO/archive/refs/heads/${ALIREWA_BRANCH:-main}.tar.gz"
+  curl -fsSL --connect-timeout 15 -m 120 -o "$tmp/r.tgz" "$url" 2>/dev/null ||
+    curl -fsSL -m 180 -x "http://127.0.0.1:$SOCKS_PORT" -o "$tmp/r.tgz" "$url" 2>/dev/null ||
     die "GitHub is not reachable from here. Use the offline steps in the README."
   tar xzf "$tmp/r.tgz" -C "$tmp"
   rm -rf "$APP/src"
@@ -126,6 +133,8 @@ install_xray() {
 install_self() {
   local src="${BASH_SOURCE[0]:-}"
   [[ "$src" -ef "$BIN" ]] || install -m 755 "$src" "$BIN"
+  ln -sf "$BIN" /usr/local/bin/alirewa
+  rm -f /usr/local/bin/alirewa-tunnel
   src="$(cd "$(dirname "$src")" && pwd)"
   mkdir -p "$APP/panel"
   install -m 644 "$src"/panel/* "$APP/panel/"
@@ -362,7 +371,7 @@ def iran():
                          "reverse": {"tag": f"t-{s['name']}-reverse"}}]},
                     "streamSettings": reverse_server(s)})
         tags += [f"t-{s['name']}-{m}" for m in METHODS]
-    # One loopback port per path, used only by "alirewa-tunnel test".
+    # One loopback port per path, used only by "Alirewa test".
     for i, t in enumerate(tags):
         inb.append({"tag": "probe-" + t, "listen": "127.0.0.1", "port": SOCKS + 101 + i,
                     "protocol": "socks", "settings": {"udp": True}})
@@ -405,7 +414,7 @@ def add(path):
     with open(path) as f:
         t = "".join(f.read().split())
     if not t.startswith("AT1."):
-        sys.exit("This is not an alirewa-tunnel token.")
+        sys.exit("This is not an Alirewa token.")
     b = t[4:]
     try:
         s = json.loads(base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)))
@@ -443,7 +452,7 @@ elif cmd == "paths":
     paths()
 elif cmd == "iran-ip":
     d = load(ETC + "/server.json")
-    d["iran_ip"] = sys.argv[2]
+    d["iran_ip"] = "" if sys.argv[2] == "none" else sys.argv[2]
     save(ETC + "/server.json", d)
 elif cmd == "host":  # this server's own address, as the foreign side knows it
     print(next((s["iran_ip"] for s in servers() if s["iran_ip"]), ""))
@@ -476,7 +485,7 @@ apply_config() { # build, validate, then swap; a bad config never replaces a goo
   systemctl enable -q $SERVICE
   systemctl restart $SERVICE
   sleep 1
-  systemctl is-active -q $SERVICE || die "Service did not start. See: alirewa-tunnel logs"
+  systemctl is-active -q $SERVICE || die "Service did not start. See: Alirewa logs"
 }
 
 # -------------------------------------------------------------------- panel
@@ -507,7 +516,14 @@ setup_panel() { # role host
   echo
   echo "=================================================================="
   echo "  Panel:     $(panel url)"
-  if [[ -n $pw ]]; then echo "  Password:  $pw"; fi
+  if [[ -n $pw && -z ${token:-} ]]; then
+    echo "  Username:  admin"
+    echo "  Password:  $pw"
+  elif [[ -n $pw ]]; then
+    echo "  Login:     same username and password as the foreign panel"
+    echo "             (if it does not work after a minute: Alirewa reset)"
+  fi
+  echo "  Menu:      type  Alirewa"
   echo "=================================================================="
   echo "  The browser warns about the certificate until you connect a domain."
   echo "  Open these in the provider firewall: $USER_PORTS"
@@ -562,9 +578,9 @@ cmd_foreign() {
   done
   [[ ! -d $ETC/servers ]] || die "This machine is already set up as the Iran side."
   if [[ -f $ETC/server.json && $force == 0 ]]; then
-    die "Already installed. 'alirewa-tunnel token' shows the token. Use --force to create new keys (the old token stops working)."
+    { echo "Already installed: updating, people and settings stay."; cmd_update; return; }
   fi
-  [[ $name =~ ^[a-zA-Z0-9]{1,16}$ ]] || die "--name: letters and digits only"
+  [[ $name =~ ^[a-zA-Z0-9]{1,16}$ ]] && [[ $name != iran ]] || die "--name: letters and digits only, not iran"
   [[ -z $sni || $sni =~ ^[a-zA-Z0-9.-]+$ ]] || die "--sni: not a valid domain"
   local p
   for p in "$pr" "$px" "$ph" "$pv"; do valid_port "$p" || die "Bad port: $p"; done
@@ -653,6 +669,13 @@ cmd_iran() {
     shift 2
   done
   [[ ! -f $ETC/server.json ]] || die "This machine is already set up as the foreign side."
+  if [[ -f $ETC/panel.json ]]; then
+    echo "Already installed: updating, people and settings stay."
+    if [[ -n $token ]]; then add_token "$token"; fi
+    cmd_update
+    [[ -z $token ]] || use_tunnel
+    return
+  fi
   if [[ -z $token && -t 0 ]]; then
     read -rp "Token from the foreign server (press Enter if you have none): " token
   fi
@@ -681,12 +704,175 @@ cmd_iran() {
   setup_panel iran "$ip" "$sni"
 }
 
+ask() { local a; read -rp "$1" a || exit 0; printf '%s' "$a"; }
+
+# The panel keeps its data in memory, so it is stopped while a command edits the file.
+panel_edit() {
+  local rc=0
+  systemctl stop alirewa-panel
+  panel "$@" || rc=$?
+  systemctl start alirewa-panel
+  return $rc
+}
+
+use_tunnel() { panel_edit do tunnel/exit exit=tunnel && ok "The Iran server now uses the tunnel"; }
+
+cmd_domain() {
+  local d=${1:-}
+  [[ -n $d ]] || d=$(ask "Domain (example: vpn.example.com): ")
+  echo "Its A record must point to this server, directly or through Cloudflare."
+  panel_edit do domain "domain=$d" || return 1
+  echo "Waiting for the SSL certificate (port 80 must be open)"
+  local i
+  for i in $(seq 24); do
+    if curl -fsS -o /dev/null -m 5 --resolve "$d:2096:127.0.0.1" "https://$d:2096/assets/app.css" 2>/dev/null; then
+      ok "Certificate is active. Panel: $(panel url)"
+      return 0
+    fi
+    sleep 5
+  done
+  warn "No certificate yet. It keeps trying by itself. See: Alirewa logs"
+}
+
+cmd_reset() {
+  local u="" p=""
+  if [[ -t 0 && $# -eq 0 ]]; then
+    u=$(ask "New username (Enter keeps the current one): ")
+    p=$(ask "New password, 10 characters or more (Enter makes one): ")
+  else u=${1:-}; p=${2:-}; fi
+  panel_edit login "$u" "$p" && echo "Panel:     $(panel url)"
+}
+
+cmd_ports() {
+  echo "Open these for everyone:   $USER_PORTS"
+  if [[ -f $ETC/server.json ]]; then echo "For the tunnel:            443/tcp 443/udp 8443/tcp"
+  else
+    echo "For websites:              443/tcp"
+    echo "For the tunnel:            2087/tcp"
+  fi
+  echo "ArvanCloud: panel > Cloud server > Firewall (security group) > add inbound rules."
+  echo "Hetzner:    nothing to do unless you created a firewall for this server."
+}
+
+cmd_cdn() {
+  local a
+  echo
+  echo "  Cloudflare hides the foreign server behind its own addresses."
+  echo "  Use it when the foreign IP is blocked in Iran:"
+  echo "    a. Cloudflare > your domain > DNS: A record to the foreign server, proxy on (orange)"
+  echo "    b. SSL/TLS mode: Full"
+  echo "    c. connect that domain here, on the foreign server"
+  echo
+  echo "  1) Connect the domain"
+  echo "  2) Find fast Cloudflare addresses (run this on the Iran server)"
+  echo "  3) Use one address in the links (on the foreign server)"
+  echo "  4) ArvanCloud: ports to open in the firewall"
+  echo "  5) ArvanCloud: Docker pulls through the tunnel, on"
+  echo "  6) ArvanCloud: Docker pulls through the tunnel, off"
+  echo "  0) Back"
+  a=$(ask "  Number: ")
+  case "$a" in
+    1) cmd_domain ;;
+    2) cmd_clean ;;
+    3) cmd_clean "$(ask "Cloudflare IP (Enter removes it): ")" ;;
+    4) cmd_ports ;;
+    5) cmd_docker_proxy on ;;
+    6) cmd_docker_proxy off ;;
+  esac
+}
+
+cmd_clean() {
+  if (($#)); then panel_edit do clean "clean=$1" && ok "Saved. Everyone's page has the new link."
+  else
+    echo "Trying Cloudflare addresses, about 20 seconds"
+    panel scan
+  fi
+}
+
+cmd_bbr() {
+  tune_kernel
+  if [[ $(sysctl -n net.ipv4.tcp_congestion_control) == bbr ]]; then ok "BBR is on"
+  else warn "This kernel has no BBR"; fi
+}
+
+cmd_backup() {
+  local f
+  f="/root/alirewa-backup-$(date +%Y%m%d-%H%M%S).tar.gz"
+  (umask 077; tar czf "$f" -C /etc alirewa-tunnel)
+  ok "Backup: $f (contains keys, keep it private)"
+}
+
+cmd_restore() {
+  [[ -f ${1:-} ]] || die "Use: Alirewa restore FILE"
+  tar tzf "$1" | grep -qx 'alirewa-tunnel/panel.json' || die "Not an Alirewa backup."
+  ! tar tzf "$1" | grep -qvE '^alirewa-tunnel/' || die "Not an Alirewa backup."
+  systemctl stop alirewa-panel
+  tar xzf "$1" -C /etc --no-same-owner
+  chown root:alirewa-tunnel "$ETC"/users-*.pem "$ETC"/key.pem "$ETC"/cert.pem 2>/dev/null || true
+  apply_config
+  panel apply
+  systemctl restart alirewa-panel
+  ok "Restored"
+}
+
+cmd_all() { # start | stop | restart
+  local units="alirewa-users alirewa-panel"
+  if [[ -f $ETC/server.json || -n $(find $ETC/servers -name '*.json' 2>/dev/null) ]]; then units="$SERVICE $units"; fi
+  # shellcheck disable=SC2086
+  systemctl "$1" $units
+  ok "$1: done"
+}
+
+cmd_check() { # tunnel, protocols, filtered sites
+  local bad=0
+  if [[ ${1:-} == tunnel ]]; then cmd_test; return; fi
+  if [[ -n $(find $ETC/servers -name '*.json' 2>/dev/null) ]]; then cmd_test || bad=1; fi
+  panel test || bad=1
+  return $bad
+}
+
+manage() {
+  local a
+  while true; do
+    echo
+    echo "  Alirewa VPN $VERSION    $(panel url)"
+    echo
+    echo "   1) Status                     7) Cloudflare and ArvanCloud"
+    echo "   2) Start                      8) Turn on BBR"
+    echo "   3) Stop                       9) Update (keeps people and settings)"
+    echo "   4) Restart                   10) Test tunnel, protocols, filtering"
+    echo "   5) Reset username, password  11) Backup"
+    echo "   6) Domain and SSL            12) Uninstall"
+    echo "   0) Exit"
+    echo
+    a=$(ask "  Number: ")
+    case "$a" in
+      1) (cmd_status) || true ;;
+      2) (cmd_all start) || true ;;
+      3) (cmd_all stop) || true ;;
+      4) (cmd_all restart) || true ;;
+      5) (cmd_reset) || true ;;
+      6) (cmd_domain) || true ;;
+      7) (cmd_cdn) || true ;;
+      8) (cmd_bbr) || true ;;
+      9) exec "$BIN" update ;;
+      10) (cmd_check) || true ;;
+      11) (cmd_backup) || true ;;
+      12) cmd_uninstall; return ;;
+      0 | q | "") return ;;
+      *) echo "  Type a number from the list." ;;
+    esac
+  done
+}
+
 cmd_menu() {
   local a
   [[ -t 0 ]] || { usage; exit 1; }
   if [[ -f $ETC/panel.json ]]; then
-    echo "Already installed. Panel: $(panel url)"
-    echo "To update: alirewa-tunnel update"
+    if [[ ${BASH_SOURCE[0]} -ef $BIN ]]; then manage; else
+      echo "Already installed: updating, people and settings stay."
+      cmd_update
+    fi
     return
   fi
   echo
@@ -757,7 +943,7 @@ cmd_status() {
 cmd_use() {
   iran_only
   local old
-  [[ -n ${1:-} ]] || die "Use: alirewa-tunnel use auto | $(py paths | cut -d' ' -f1 | tr '\n' ' ')"
+  [[ -n ${1:-} ]] || die "Use: Alirewa use auto | $(py paths | cut -d' ' -f1 | tr '\n' ' ')"
   old=$(cat $ETC/mode 2>/dev/null || echo auto)
   echo "$1" >$ETC/mode
   if ! (apply_config); then echo "$old" >$ETC/mode; exit 1; fi
@@ -786,7 +972,7 @@ Environment="HTTP_PROXY=http://127.0.0.1:$SOCKS_PORT" "HTTPS_PROXY=http://127.0.
 EOF
       ;;
     off) rm -f $d/alirewa-tunnel.conf ;;
-    *) die "Use: alirewa-tunnel docker-proxy on|off" ;;
+    *) die "Use: Alirewa docker-proxy on|off" ;;
   esac
   systemctl daemon-reload
   ! systemctl is-active -q docker || systemctl restart docker
@@ -799,6 +985,7 @@ cmd_uninstall() {
     read -rp "Remove Alirewa VPN, its people and its keys? [y/N] " a
     [[ $a == [yY] ]] || exit 0
   fi
+  [[ ! -f $ETC/panel.json ]] || cmd_backup
   systemctl disable -q --now $SERVICE alirewa-users alirewa-panel 2>/dev/null || true
   rm -f "$PANEL_UNIT" "$USERS_UNIT" /etc/systemd/system/caddy.service.d/alirewa.conf
   if [[ -f /etc/caddy/Caddyfile.before-alirewa ]]; then
@@ -810,7 +997,7 @@ cmd_uninstall() {
     rm -f /etc/systemd/system/docker.service.d/alirewa-tunnel.conf
     warn "Docker proxy removed. Run: systemctl daemon-reload && systemctl restart docker"
   fi
-  rm -rf "$APP" "$ETC" "$UNIT" "$BIN" /etc/sysctl.d/90-alirewa-tunnel.conf
+  rm -rf "$APP" "$ETC" "$UNIT" "$BIN" /usr/local/bin/alirewa /etc/sysctl.d/90-alirewa-tunnel.conf
   userdel alirewa-tunnel 2>/dev/null || true
   systemctl daemon-reload
   ok "Removed"
@@ -822,31 +1009,42 @@ main() {
   case "$c" in help|-h|--help) usage; return ;; version) echo "$VERSION"; return ;; esac
   need_root
   case "$c" in
-    menu) command -v curl >/dev/null || install_deps; need_files; cmd_menu ;;
+    menu)
+      if [[ ! ${BASH_SOURCE[0]:-} -ef $BIN ]]; then
+        command -v curl >/dev/null || install_deps
+        need_files
+      fi
+      cmd_menu ;;
     foreign) need_files foreign "$@"; cmd_foreign "$@" ;;
     iran) need_files iran "$@"; cmd_iran "$@" ;;
     update) need_files update; cmd_update ;;
     link) panel url ;;
-    password) panel password; systemctl restart alirewa-panel ;;
-    check) panel test ;;
+    reset | password) cmd_reset "$@" ;;
+    domain) cmd_domain "$@" ;;
+    clean-ip) cmd_clean "$@" ;;
+    ports) cmd_ports ;;
+    bbr) cmd_bbr ;;
+    backup) cmd_backup ;;
+    restore) cmd_restore "$@" ;;
     status) cmd_status ;;
-    test) cmd_test ;;
+    test) cmd_check "$@" ;;
     paths) iran_only; py paths ;;
     use) cmd_use "$@" ;;
     add)
       iran_only
-      [[ -n ${1:-} ]] || die "Use: alirewa-tunnel add TOKEN"
+      [[ -n ${1:-} ]] || die "Use: Alirewa add TOKEN"
       if [[ $1 == - ]]; then add_token "$(cat)"; else add_token "$1"; fi
-      apply_config ;;
+      apply_config
+      [[ $1 == - ]] || use_tunnel ;;
     remove) cmd_remove "$@" ;;
     token) [[ -f $ETC/server.json ]] || die "This command is for the foreign server."; py token ;;
     iran-ip)
       [[ -f $ETC/server.json ]] || die "This command is for the foreign server."
-      valid_ip "${1:-}" || die "Use: alirewa-tunnel iran-ip IP"
+      [[ ${1:-} == none ]] || valid_ip "${1:-}" || die "Use: Alirewa iran-ip IP|none"
       py iran-ip "$1"; apply_config ;;
     docker-proxy) cmd_docker_proxy "$@" ;;
     logs) journalctl -u $SERVICE -u alirewa-users -u alirewa-panel -u caddy -n 80 --no-pager ;;
-    restart) systemctl restart $SERVICE alirewa-users alirewa-panel; ok "restarted" ;;
+    start | stop | restart) cmd_all "$c" ;;
     uninstall) cmd_uninstall "$@" ;;
     *) usage; exit 1 ;;
   esac
