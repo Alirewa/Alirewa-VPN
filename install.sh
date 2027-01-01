@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# alirewa-tunnel: multi-path tunnel between an Iran server and a foreign server.
-# One Xray-core process, four independent paths, automatic failover.
+# Alirewa VPN: family VPN with a web panel, and a multi-path tunnel between a
+# foreign server and an optional Iran server.
 #
-#   foreign server:  bash install.sh foreign --iran-ip 1.2.3.4
-#   iran server:     bash install.sh iran --token 'AT1....'
+#   bash install.sh            asks which server this is and does the rest
+#   bash install.sh foreign    first, on the server outside Iran
+#   bash install.sh iran       then, on the server in Iran
 set -euo pipefail
 
-VERSION="0.1.0"
+VERSION="0.2.0"
 XRAY_VERSION="v26.12.22"
 SHA_AMD64="70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e"
 SHA_ARM64="8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6"
-PANEL_VERSION="v3.13.5"
+REPO="Alirewa/Alirewa-VPN"
 
 APP=/opt/alirewa-tunnel
 ETC=/etc/alirewa-tunnel
@@ -18,6 +19,9 @@ BIN=/usr/local/bin/alirewa-tunnel
 UNIT=/etc/systemd/system/alirewa-tunnel.service
 SERVICE=alirewa-tunnel
 SOCKS_PORT=2080
+PANEL_UNIT=/etc/systemd/system/alirewa-panel.service
+USERS_UNIT=/etc/systemd/system/alirewa-users.service
+USER_PORTS="80/tcp 2096/tcp 2053/tcp 2054/tcp 2054/udp 2055/udp 51820/udp"
 SNI_CANDIDATES="www.samsung.com www.nvidia.com www.oracle.com www.microsoft.com"
 
 say()  { printf '\033[36m==>\033[0m %s\n' "$*"; }
@@ -29,27 +33,27 @@ need_root() { [[ $EUID -eq 0 ]] || die "Run as root (sudo -i)."; }
 
 usage() {
   cat <<EOF
-alirewa-tunnel $VERSION
+Alirewa VPN $VERSION
 
 Install:
-  install.sh foreign --iran-ip IP [--name NAME] [--public-ip IP] [--sni DOMAIN]
-  install.sh iran --token TOKEN
+  install.sh                     asks a few questions
+  install.sh foreign [--iran-ip IP] [--name NAME] [--public-ip IP] [--sni DOMAIN]
+  install.sh iran [--token TOKEN] [--public-ip IP]
 
-Foreign options (ports can be changed if one is blocked or busy):
-  --reality-port 443  --xhttp-port 8443  --hysteria-port 443  --reverse-port 2087
+Foreign tunnel ports: --reality-port 443 --xhttp-port 8443 --hysteria-port 443 --reverse-port 2087
 
 Manage:
-  alirewa-tunnel status          service state and the live exit IP
-  alirewa-tunnel test            test every path separately
-  alirewa-tunnel use auto|TAG    automatic failover, or pin one path
-  alirewa-tunnel add TOKEN       add another foreign server (Iran side)
-  alirewa-tunnel remove NAME     remove a foreign server (Iran side)
-  alirewa-tunnel token           print the token again (foreign side)
-  alirewa-tunnel docker-proxy on|off   let Docker pull images via the tunnel
-  alirewa-tunnel panel           install 3x-ui $PANEL_VERSION (Iran side)
-  alirewa-tunnel logs | restart | uninstall
-
-Offline: put Xray-linux-64.zip next to install.sh and it is used instead of GitHub.
+  alirewa-tunnel link            address of the web panel
+  alirewa-tunnel password        set a new panel password and print it
+  alirewa-tunnel status          services, and the live exit IP
+  alirewa-tunnel test            test every tunnel path (Iran side)
+  alirewa-tunnel check           connect with every protocol, open filtered sites
+  alirewa-tunnel use auto|PATH   automatic failover, or pin one path
+  alirewa-tunnel add TOKEN | remove NAME    foreign servers (Iran side)
+  alirewa-tunnel token           token for the Iran server (foreign side)
+  alirewa-tunnel iran-ip IP      set the Iran server address (foreign side)
+  alirewa-tunnel docker-proxy on|off        let Docker pull images via the tunnel
+  alirewa-tunnel update | logs | restart | uninstall
 EOF
 }
 
@@ -57,7 +61,7 @@ EOF
 
 install_deps() {
   local missing=() c
-  for c in curl unzip openssl python3; do
+  for c in curl unzip openssl python3 caddy qrencode; do
     command -v "$c" >/dev/null || missing+=("$c")
   done
   [[ -d /etc/ssl/certs ]] || missing+=(ca-certificates)
@@ -65,7 +69,26 @@ install_deps() {
   command -v apt-get >/dev/null || die "Install these first: ${missing[*]}"
   say "Installing packages: ${missing[*]}"
   apt-get update -qq || warn "apt update failed, trying anyway"
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}" ca-certificates >/dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}" ca-certificates >/dev/null ||
+    die "Could not install: ${missing[*]}"
+}
+
+# install.sh needs the panel files next to it. When it was started alone, get the whole repo.
+need_files() {
+  local here tmp
+  here="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2>/dev/null && pwd || pwd)"
+  [[ ! -f "$here/panel/panel.py" ]] || return 0
+  say "Downloading Alirewa VPN"
+  tmp=$(mktemp -d)
+  curl -fsSL --connect-timeout 15 --retry 2 -m 120 -o "$tmp/r.tgz" \
+    "https://github.com/$REPO/archive/refs/heads/main.tar.gz" ||
+    die "GitHub is not reachable from here. Use the offline steps in the README."
+  tar xzf "$tmp/r.tgz" -C "$tmp"
+  rm -rf "$APP/src"
+  mkdir -p "$APP"
+  mv "$tmp"/Alirewa-VPN-* "$APP/src"
+  rm -rf "$tmp"
+  exec bash "$APP/src/install.sh" "$@"
 }
 
 install_xray() {
@@ -102,8 +125,12 @@ install_xray() {
 
 install_self() {
   local src="${BASH_SOURCE[0]:-}"
-  [[ -f "$src" ]] || die "Download install.sh to a file first, then run it."
   [[ "$src" -ef "$BIN" ]] || install -m 755 "$src" "$BIN"
+  src="$(cd "$(dirname "$src")" && pwd)"
+  mkdir -p "$APP/panel"
+  install -m 644 "$src"/panel/* "$APP/panel/"
+  # Everything the Iran server needs when it cannot reach GitHub, in one file.
+  tar czf "$APP/bundle.tar.gz" --transform 's,^,alirewa/,' -C "$src" install.sh panel sites -C "$APP" "$(basename "$APP"/Xray-*.zip)"
 }
 
 tune_kernel() {
@@ -147,8 +174,26 @@ LimitNOFILE=1048576
 [Install]
 WantedBy=multi-user.target
 EOF
+  sed -e 's/^Description=.*/Description=Alirewa VPN connections (Xray)/' -e 's/config\.json/users.json/' "$UNIT" >"$USERS_UNIT"
+  cat >"$PANEL_UNIT" <<EOF
+[Unit]
+Description=Alirewa VPN panel
+After=network-online.target alirewa-users.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I $APP/panel/panel.py serve
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=250M
+
+[Install]
+WantedBy=multi-user.target
+EOF
   systemctl daemon-reload
-  systemctl enable -q $SERVICE
 }
 
 open_port() { # port/proto [source]
@@ -164,7 +209,14 @@ open_port() { # port/proto [source]
 port_busy() { # port tcp|udp ; our own service does not count
   local flag=-ltnp
   [[ $2 == udp ]] && flag=-lunp
-  ss -H $flag "sport = :$1" 2>/dev/null | grep -v '"xray"' | grep -q .
+  ss -H $flag "sport = :$1" 2>/dev/null | grep -v -e '"xray"' -e '"caddy"' | grep -q .
+}
+
+check_web_ports() {
+  local p
+  for p in 80 2096; do
+    ! port_busy $p tcp || die "TCP port $p is used by another program (nginx, apache?). Stop it first."
+  done
 }
 
 # ------------------------------------------------------------ config builder
@@ -249,6 +301,9 @@ def foreign(s):
             {"tag": "direct", "protocol": "freedom", "settings": {"firewall": [
                 {"action": "block", "ip": ["geoip:private"]}, {"action": "allow"}]}},
             BLOCK,
+            # The Iran panel reaches this panel through the tunnel, by a name that only exists here.
+            {"tag": "panel", "protocol": "freedom", "settings": {"redirect": "127.0.0.1:2095", "firewall": [
+                {"action": "allow", "ip": ["127.0.0.1"], "port": "2095"}, {"action": "block"}]}},
             {"tag": "reverse-link", "protocol": "vless",
              "settings": {"address": s["iran_ip"], "port": s["p_reverse"], "id": s["ruuid"],
                           "encryption": "none", "flow": "xtls-rprx-vision",
@@ -256,11 +311,14 @@ def foreign(s):
              "streamSettings": reverse_client(s)},
         ],
         "routing": {"domainStrategy": "IPIfNonMatch", "rules": [
+            {"domain": ["full:panel.alirewa.internal"], "outboundTag": "panel"},
             {"ip": ["geoip:private"], "outboundTag": "block"},
             {"port": "25", "outboundTag": "block"},
             {"inboundTag": ["reality", "xhttp", "hysteria", "reverse"], "outboundTag": "direct"},
         ]},
     }
+    if not s["iran_ip"]:
+        cfg["outbounds"].pop()  # no Iran server yet, so nothing to dial
     return cfg
 
 def client_outbounds(s):
@@ -336,7 +394,7 @@ def build(path):
     save(path, foreign(load(ETC + "/server.json")) if os.path.exists(ETC + "/server.json") else iran())
 
 TOKEN_KEYS = ["name", "ip", "sni", "uuid", "pub", "sid", "path", "hyauth", "certsha", "ruuid",
-              "rcert", "rkey", "p_reality", "p_xhttp", "p_hysteria", "p_reverse"]
+              "rcert", "rkey", "p_reality", "p_xhttp", "p_hysteria", "p_reverse", "sync", "iran_ip"]
 
 def token():
     s = load(ETC + "/server.json")
@@ -383,6 +441,12 @@ elif cmd == "add":
     add(sys.argv[2])
 elif cmd == "paths":
     paths()
+elif cmd == "iran-ip":
+    d = load(ETC + "/server.json")
+    d["iran_ip"] = sys.argv[2]
+    save(ETC + "/server.json", d)
+elif cmd == "host":  # this server's own address, as the foreign side knows it
+    print(next((s["iran_ip"] for s in servers() if s["iran_ip"]), ""))
 elif cmd == "new-server":
     d = load(sys.argv[2])
     for k in ("rcert", "rkey"):  # paths in, PEM text out
@@ -394,19 +458,60 @@ PY
 
 apply_config() { # build, validate, then swap; a bad config never replaces a good one
   local new="$ETC/config.new.json" out
+  chown root:alirewa-tunnel "$ETC"
+  chmod 750 "$ETC"
+  if [[ -d $ETC/servers && -z $(find $ETC/servers -name '*.json') ]]; then
+    systemctl disable -q --now $SERVICE 2>/dev/null || true # Iran server without a foreign one
+    return 0
+  fi
   py build "$new"
   if ! out=$(XRAY_LOCATION_ASSET=$APP "$APP/xray" run -test -c "$new" 2>&1); then
     rm -f "$new"
     printf '%s\n' "$out" | tail -n 5 >&2
     die "Xray rejected the new config. The previous one is still active."
   fi
-  chown root:alirewa-tunnel "$ETC" "$new"
-  chmod 750 "$ETC"
+  chown root:alirewa-tunnel "$new"
   chmod 640 "$new"
   mv -f "$new" "$ETC/config.json"
+  systemctl enable -q $SERVICE
   systemctl restart $SERVICE
   sleep 1
   systemctl is-active -q $SERVICE || die "Service did not start. See: alirewa-tunnel logs"
+}
+
+# -------------------------------------------------------------------- panel
+
+panel() { python3 -I "$APP/panel/panel.py" "$@"; }
+
+setup_panel() { # role host
+  local pw="" p
+  say "Setting up the web panel"
+  if [[ ! -f $ETC/users-cert.pem ]]; then
+    self_signed alirewa.local "$ETC/users-key.pem" "$ETC/users-cert.pem" >/dev/null
+    chown root:alirewa-tunnel "$ETC/users-key.pem" "$ETC/users-cert.pem"
+    chmod 640 "$ETC/users-key.pem" "$ETC/users-cert.pem"
+  fi
+  if [[ $1 == iran ]]; then # certificates are requested through the tunnel
+    mkdir -p /etc/systemd/system/caddy.service.d
+    printf '[Service]\nEnvironment=HTTPS_PROXY=http://127.0.0.1:%s\n' $SOCKS_PORT \
+      >/etc/systemd/system/caddy.service.d/alirewa.conf
+    systemctl daemon-reload
+  fi
+  if [[ -f /etc/caddy/Caddyfile && ! -f /etc/caddy/Caddyfile.before-alirewa ]]; then
+    cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before-alirewa
+  fi
+  systemctl enable -q caddy alirewa-users alirewa-panel
+  if [[ -f $ETC/panel.json ]]; then panel apply; else pw=$(panel init "$1" "$2" "${3:-}"); fi
+  systemctl restart caddy alirewa-panel
+  for p in $USER_PORTS; do open_port "$p"; done
+  echo
+  echo "=================================================================="
+  echo "  Panel:     $(panel url)"
+  if [[ -n $pw ]]; then echo "  Password:  $pw"; fi
+  echo "=================================================================="
+  echo "  The browser warns about the certificate until you connect a domain."
+  echo "  Open these in the provider firewall: $USER_PORTS"
+  if [[ $1 == iran ]]; then echo "  and for your websites: 443/tcp"; else echo "  and for the tunnel: 443/tcp 443/udp 8443/tcp"; fi
 }
 
 # ------------------------------------------------------------------ foreign
@@ -464,9 +569,12 @@ cmd_foreign() {
   local p
   for p in "$pr" "$px" "$ph" "$pv"; do valid_port "$p" || die "Bad port: $p"; done
   [[ $pr != "$px" ]] || die "--reality-port and --xhttp-port must differ"
+  check_web_ports
   install_deps
-  if [[ -z $iran_ip && -t 0 ]]; then read -rp "Public IP of the Iran server: " iran_ip; fi
-  valid_ip "$iran_ip" || die "--iran-ip is required (public IP of the Iran server)"
+  if [[ -z $iran_ip && -t 0 ]]; then
+    read -rp "IP of your Iran server (press Enter if you have none): " iran_ip
+  fi
+  [[ -z $iran_ip ]] || valid_ip "$iran_ip" || die "Not a valid IP: $iran_ip"
   for p in "$pr" "$px"; do ! port_busy "$p" tcp || die "TCP port $p is in use. Choose another one."; done
   ! port_busy "$ph" udp || die "UDP port $ph is in use. Choose another one."
   if [[ -z $ip ]]; then
@@ -497,7 +605,7 @@ cmd_foreign() {
  "uuid":"$("$APP/xray" uuid)","ruuid":"$("$APP/xray" uuid)",
  "priv":"${k1% *}","pub":"${k1#* }","rcert":"$tmp/rcert","rkey":"$tmp/rkey","rcertsha":"$rsha",
  "sid":"$(openssl rand -hex 8)","path":"/$(openssl rand -hex 6)",
- "hyauth":"$(openssl rand -hex 20)","certsha":"$sha",
+ "sync":"$(openssl rand -hex 24)","hyauth":"$(openssl rand -hex 20)","certsha":"$sha",
  "p_reality":$pr,"p_xhttp":$px,"p_hysteria":$ph,"p_reverse":$pv}
 EOF
   py new-server "$tmp/s.json"
@@ -505,10 +613,11 @@ EOF
   tune_kernel
   apply_config
   open_port "$pr/tcp"; open_port "$px/tcp"; open_port "$ph/udp"
-  ok "Foreign side is running."
+  ok "Tunnel side is ready."
+  setup_panel foreign "$ip"
   echo
-  echo "Open in the provider firewall: TCP $pr, TCP $px, UDP $ph"
-  echo "Token for the Iran server (secret, like a password):"
+  echo "  NEXT: on the Iran server run the same installer, choose Iran, and paste this token."
+  echo "  The token is a secret. Anyone who has it can use your server."
   echo
   py token
   echo
@@ -528,34 +637,82 @@ add_token() {
     die "TCP port $port is in use here. Reinstall the foreign side with --reverse-port."
   fi
   open_port "$port/tcp" "$ip"
-  ok "Foreign server '$name' ($ip) added. Open TCP $port in the Arvan firewall, source $ip only."
+  ok "Foreign server '$name' ($ip) added. Open TCP $port in the provider firewall for $ip."
 }
 
 cmd_iran() {
-  local token=""
+  local token="" ip="" sni=""
   while (($#)); do
+    [[ $# -ge 2 ]] || die "$1 needs a value"
     case "$1" in
-      --token) [[ $# -ge 2 ]] || die "--token needs a value"; token=$2; shift 2 ;;
+      --token) token=$2 ;;
+      --public-ip) ip=$2 ;;
+      --sni) sni=$2 ;;
       *) die "Unknown option: $1" ;;
     esac
+    shift 2
   done
   [[ ! -f $ETC/server.json ]] || die "This machine is already set up as the foreign side."
-  if [[ -z $token && -t 0 ]]; then read -rp "Token from the foreign server: " token; fi
-  [[ -n $token ]] || die "--token is required"
+  if [[ -z $token && -t 0 ]]; then
+    read -rp "Token from the foreign server (press Enter if you have none): " token
+  fi
+  [[ -z $ip ]] || valid_ip "$ip" || die "Not a valid IP: $ip"
+  check_web_ports
   install_deps
   install_xray
   install_self
-  mkdir -p "$ETC"
-  chmod 750 "$ETC"
+  mkdir -p "$ETC/servers"
+  chmod 700 "$ETC/servers"
   install_unit
-  add_token "$token"
+  [[ -z $token ]] || add_token "$token"
   tune_kernel
   apply_config
-  say "Waiting for the paths to come up"
-  sleep 8
-  cmd_test || true
+  [[ -n $ip ]] || ip=$(py host)
+  [[ -n $ip ]] || ip=$(curl -4fsS -m 10 https://api.ipify.org 2>/dev/null || true)
+  [[ -n $ip ]] || ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src") print $(i+1)}')
+  valid_ip "$ip" || die "Could not find this server's IP. Pass --public-ip"
+  if [[ -n $token ]]; then
+    say "Waiting for the tunnel"
+    sleep 8
+    cmd_test || true
+  else
+    warn "No token: this server works alone. Filtered sites stay closed until you add a foreign server."
+  fi
+  setup_panel iran "$ip" "$sni"
+}
+
+cmd_menu() {
+  local a
+  [[ -t 0 ]] || { usage; exit 1; }
+  if [[ -f $ETC/panel.json ]]; then
+    echo "Already installed. Panel: $(panel url)"
+    echo "To update: alirewa-tunnel update"
+    return
+  fi
   echo
-  echo "Proxy on this server (SOCKS5 and HTTP): 127.0.0.1:$SOCKS_PORT"
+  echo "  Alirewa VPN $VERSION"
+  echo
+  echo "  Which server is this?"
+  echo "    1) Foreign  (Germany, ...)   install this one first"
+  echo "    2) Iran"
+  echo
+  read -rp "  1 or 2: " a
+  case "$a" in
+    1) cmd_foreign ;;
+    2) cmd_iran ;;
+    *) die "Type 1 or 2." ;;
+  esac
+}
+
+cmd_update() {
+  [[ -f $ETC/panel.json ]] || die "Not installed yet."
+  install_xray
+  install_self
+  install_unit
+  apply_config
+  panel apply
+  systemctl restart alirewa-panel
+  ok "Updated to $VERSION. Panel: $(panel url)"
 }
 
 iran_only() { [[ -d $ETC/servers ]] || die "This command is for the Iran server."; }
@@ -585,8 +742,11 @@ cmd_test() {
 }
 
 cmd_status() {
-  systemctl is-active -q $SERVICE && ok "service running" || warn "service stopped"
-  if [[ -d $ETC/servers ]]; then
+  local u
+  for u in $SERVICE alirewa-users alirewa-panel caddy; do
+    if systemctl is-active -q $u; then ok "$u running"; else warn "$u stopped"; fi
+  done
+  if [[ -d $ETC/servers && -n $(find $ETC/servers -name '*.json') ]]; then
     echo "mode: $(cat $ETC/mode 2>/dev/null || echo auto)"
     local ip
     if ip=$(exit_ip $SOCKS_PORT); then ok "internet through the tunnel, exit IP $ip"
@@ -608,7 +768,6 @@ cmd_remove() {
   iran_only
   local f="$ETC/servers/${1:-}.json"
   [[ -n ${1:-} && $1 =~ ^[a-zA-Z0-9]+$ && -f $f ]] || die "No such server: ${1:-}"
-  (($(find $ETC/servers -name '*.json' | wc -l) > 1)) || die "This is the only server. Use uninstall instead."
   [[ $(cat $ETC/mode 2>/dev/null) != t-$1-* ]] || echo auto >$ETC/mode
   rm -f "$f"
   apply_config
@@ -634,25 +793,19 @@ EOF
   ok "Docker proxy: $1"
 }
 
-cmd_panel() {
-  iran_only
-  exit_ip $SOCKS_PORT >/dev/null || die "The tunnel is down. Fix it before installing the panel."
-  local tmp
-  tmp=$(mktemp)
-  export https_proxy=http://127.0.0.1:$SOCKS_PORT http_proxy=http://127.0.0.1:$SOCKS_PORT no_proxy=localhost,127.0.0.1
-  curl -fsSL -o "$tmp" "https://raw.githubusercontent.com/MHSanaei/3x-ui/$PANEL_VERSION/install.sh" ||
-    die "Could not download the 3x-ui installer."
-  bash "$tmp" "$PANEL_VERSION"
-  rm -f "$tmp"
-}
-
 cmd_uninstall() {
   local a=""
   if [[ ${1:-} != --yes ]]; then
-    read -rp "Remove alirewa-tunnel and its keys? [y/N] " a
+    read -rp "Remove Alirewa VPN, its people and its keys? [y/N] " a
     [[ $a == [yY] ]] || exit 0
   fi
-  systemctl disable -q --now $SERVICE 2>/dev/null || true
+  systemctl disable -q --now $SERVICE alirewa-users alirewa-panel 2>/dev/null || true
+  rm -f "$PANEL_UNIT" "$USERS_UNIT" /etc/systemd/system/caddy.service.d/alirewa.conf
+  if [[ -f /etc/caddy/Caddyfile.before-alirewa ]]; then
+    mv -f /etc/caddy/Caddyfile.before-alirewa /etc/caddy/Caddyfile
+    systemctl daemon-reload
+    systemctl restart caddy || true
+  fi
   if [[ -f /etc/systemd/system/docker.service.d/alirewa-tunnel.conf ]]; then
     rm -f /etc/systemd/system/docker.service.d/alirewa-tunnel.conf
     warn "Docker proxy removed. Run: systemctl daemon-reload && systemctl restart docker"
@@ -664,23 +817,36 @@ cmd_uninstall() {
 }
 
 main() {
-  local c="${1:-help}"
+  local c="${1:-menu}"
   (($#)) && shift
   case "$c" in help|-h|--help) usage; return ;; version) echo "$VERSION"; return ;; esac
   need_root
   case "$c" in
-    foreign) cmd_foreign "$@" ;;
-    iran) cmd_iran "$@" ;;
+    menu) command -v curl >/dev/null || install_deps; need_files; cmd_menu ;;
+    foreign) need_files foreign "$@"; cmd_foreign "$@" ;;
+    iran) need_files iran "$@"; cmd_iran "$@" ;;
+    update) need_files update; cmd_update ;;
+    link) panel url ;;
+    password) panel password; systemctl restart alirewa-panel ;;
+    check) panel test ;;
     status) cmd_status ;;
     test) cmd_test ;;
+    paths) iran_only; py paths ;;
     use) cmd_use "$@" ;;
-    add) iran_only; [[ -n ${1:-} ]] || die "Use: alirewa-tunnel add TOKEN"; add_token "$1"; apply_config ;;
+    add)
+      iran_only
+      [[ -n ${1:-} ]] || die "Use: alirewa-tunnel add TOKEN"
+      if [[ $1 == - ]]; then add_token "$(cat)"; else add_token "$1"; fi
+      apply_config ;;
     remove) cmd_remove "$@" ;;
     token) [[ -f $ETC/server.json ]] || die "This command is for the foreign server."; py token ;;
+    iran-ip)
+      [[ -f $ETC/server.json ]] || die "This command is for the foreign server."
+      valid_ip "${1:-}" || die "Use: alirewa-tunnel iran-ip IP"
+      py iran-ip "$1"; apply_config ;;
     docker-proxy) cmd_docker_proxy "$@" ;;
-    panel) cmd_panel ;;
-    logs) journalctl -u $SERVICE -n 80 --no-pager ;;
-    restart) systemctl restart $SERVICE; ok "restarted" ;;
+    logs) journalctl -u $SERVICE -u alirewa-users -u alirewa-panel -u caddy -n 80 --no-pager ;;
+    restart) systemctl restart $SERVICE alirewa-users alirewa-panel; ok "restarted" ;;
     uninstall) cmd_uninstall "$@" ;;
     *) usage; exit 1 ;;
   esac

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>اتصال {{name}}</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="container person">
+  <h1>اتصال <bdi>{{name}}</bdi></h1>
+  <p class="lead">این صفحه فقط مال خودت است. لینکش را برای کسی نفرست.</p>
+  <p id="me" class="empty" role="status" hidden></p>
+
+  <section aria-labelledby="h-steps">
+    <h2 id="h-steps">دستگاهت کدام است</h2>
+    <div class="seg" role="tablist" aria-label="دستگاه">
+      <button role="tab" type="button" data-device="android" aria-selected="true">اندروید</button>
+      <button role="tab" type="button" data-device="ios" aria-selected="false">آیفون</button>
+      <button role="tab" type="button" data-device="windows" aria-selected="false">ویندوز</button>
+      <button role="tab" type="button" data-device="mac" aria-selected="false">مک</button>
+    </div>
+    <ol class="steps" data-for="android">
+      <li>برنامهٔ <a href="https://github.com/2dust/v2rayNG/releases" rel="noreferrer"><bdi>v2rayNG</bdi></a> را نصب کن.</li>
+      <li>از فهرست پایین، لینک اول را کپی کن.</li>
+      <li>در برنامه دکمهٔ + را بزن، گزینهٔ وارد کردن از کلیپ‌بورد را انتخاب کن و وصل شو.</li>
+    </ol>
+    <ol class="steps" data-for="ios" hidden>
+      <li>برنامهٔ <bdi>WireGuard</bdi> را از <bdi>App Store</bdi> نصب کن.</li>
+      <li>در فهرست پایین، فایل <bdi>WireGuard</bdi> را بگیر و با همان برنامه باز کن.</li>
+      <li>کلید اتصال را روشن کن.</li>
+    </ol>
+    <ol class="steps" data-for="windows" hidden>
+      <li>برنامهٔ <a href="https://github.com/2dust/v2rayN/releases" rel="noreferrer"><bdi>v2rayN</bdi></a> را بگیر و اجرا کن.</li>
+      <li>از فهرست پایین، لینک اول را کپی کن.</li>
+      <li>در برنامه <bdi dir="ltr">Ctrl+V</bdi> را بزن و حالت <bdi>TUN</bdi> یا پروکسی سیستم را روشن کن.</li>
+    </ol>
+    <ol class="steps" data-for="mac" hidden>
+      <li>برنامهٔ <bdi>WireGuard</bdi> را از <bdi>App Store</bdi> نصب کن.</li>
+      <li>در فهرست پایین، فایل <bdi>WireGuard</bdi> را بگیر و در برنامه وارد کن.</li>
+      <li>اتصال را فعال کن.</li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="h-configs">
+    <h2 id="h-configs">راه‌های اتصال</h2>
+    <p class="note">اگر یکی وصل نشد، بعدی را امتحان کن. همه به یک جا می‌رسند.</p>
+    <ul class="configs">{{configs}}</ul>
+    {{sub}}
+  </section>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/assets/person.js"></script>
+</body>
+</html>

@@ -1,5 +1,6 @@
-# Two small isolated sites behind one Caddy (automatic HTTPS).
-# Replace the site1/site2 services with your own image or "build: ./site1".
+# Two small isolated sites. HTTPS and the domains are handled by the panel:
+# panel > دامنه > add your domain with port 3001 or 3002.
+# Replace a service with your own image or "build: ./site1".
 name: sites
 
 x-site: &site
@@ -8,7 +9,7 @@ x-site: &site
   mem_limit: 128m
   cpus: 0.5
   security_opt: ["no-new-privileges:true"]
-  logging: &logs
+  logging:
     driver: json-file
     options: { max-size: "5m", max-file: "2" }
 
@@ -25,24 +26,6 @@ services:
     volumes: ["./site2:/usr/share/nginx/html:ro"]
     networks: [site2]
 
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    # Host network: Caddy can use the tunnel on 127.0.0.1:2080 to get certificates.
-    network_mode: host
-    mem_limit: 128m
-    environment:
-      HTTPS_PROXY: http://127.0.0.1:2080
-      SITE1_DOMAIN: ${SITE1_DOMAIN:?set it in .env}
-      SITE2_DOMAIN: ${SITE2_DOMAIN:?set it in .env}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-    logging: *logs
-
 networks:
   site1:
   site2:
-
-volumes:
-  caddy_data:

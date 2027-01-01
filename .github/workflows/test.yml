@@ -7,6 +7,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - run: python3 -m py_compile panel/panel.py && node --check panel/app.js && node --check panel/person.js
       - run: shellcheck -S warning install.sh tests/*.sh
   tunnel:
     runs-on: ubuntu-24.04
@@ -14,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [failover, ops]
+        part: [failover, ops, panel]
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq debootstrap systemd-container
