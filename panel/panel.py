@@ -601,8 +601,12 @@ def collect_stats():
 # a phone that moves between antennas keeps its /24 network, so that is what gets compared.
 # A device counts while it opened something in the last FRESH seconds. The first ones keep
 # their place, later ones are blocked until a place is free. Nothing is written to disk.
+# Xray lists an address only while a connection is open, so what was seen is remembered here.
+# A blocked device can hardly be seen any more: it stays on the list for HOLD seconds.
 
 FRESH = 90
+HOLD = 600
+held = {}  # (person, network) -> when a blocked device was really seen last
 online = {}  # person -> {network: [first seen, last seen, address]}
 
 
@@ -634,6 +638,18 @@ def collect_online():
                 first = online.get(u["email"], {}).get(net, [last])[0]
                 mine[net] = [first, max(last, mine.get(net, [0, 0])[1]), x["ip"].strip("[]")]
     with lock:
+        blocked = {(r["user"][0], net) for r in (live.get("routing") or {}).get("rules", []) if "sourceIP" in r
+                   for net in r["sourceIP"]}
+        for pid, nets in online.items():
+            for net, (first, last, ip) in nets.items():
+                if pid not in ids or net in fresh.get(pid, {}):
+                    held.pop((pid, net), None)
+                elif (pid, net) in blocked and now - held.setdefault((pid, net), last) < HOLD:
+                    fresh.setdefault(pid, {})[net] = [first, now, ip]
+                else:
+                    last = held.pop((pid, net), last)
+                    if last > now - FRESH:
+                        fresh.setdefault(pid, {})[net] = [first, last, ip]
         online.clear()
         online.update({k: v for k, v in fresh.items() if v})
 
@@ -1084,7 +1100,7 @@ def watch_loop():
             watch_devices()
         except Exception as e:  # the loop must survive any single failure
             sys.stderr.write(f"watch_devices: {e!r}\n")
-        time.sleep(10)
+        time.sleep(5)
 
 
 def monitor():

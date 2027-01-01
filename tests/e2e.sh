@@ -258,6 +258,10 @@ phone() { # number server protocol
   /srv/foreign/opt/alirewa-tunnel/xray run -c "/tmp/phone$1.json" >/tmp/phone$1.log 2>&1 &
   echo $! >"/tmp/phone$1.pid"
   (while kill -0 "$(cat "/tmp/phone$1.pid")" 2>/dev/null; do rings "$1" || true; sleep 4; done) >/dev/null 2>&1 &
+  # apps keep connections open, so the phones do that too
+  (while kill -0 "$(cat "/tmp/phone$1.pid")" 2>/dev/null; do
+    sleep 15 | timeout 15 curl -sS -x "socks5h://127.0.0.1:241$1" telnet://www.gstatic.com:80 || true; sleep 1
+  done) >/dev/null 2>&1 &
 }
 rings() { curl -fsS -m 6 -x "socks5h://127.0.0.1:241$1" -o /dev/null https://www.gstatic.com/generate_204; }
 seen_as() { api_is "$1" "sorted((x['ip'], x['ok']) for p in d['people'] if p['id'] == '$BID' for x in p['devices']) == $2"; }
